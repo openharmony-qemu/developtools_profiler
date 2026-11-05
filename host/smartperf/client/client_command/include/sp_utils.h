@@ -191,6 +191,12 @@ void EnDumpFun(const std::string &winId);
 void OverDumpFun();
 bool ConvertTraceByTime(const std::string& inputPath, const std::string& outputPath,
     uint64_t durationSec, std::string& errorMsg);
+std::string GetUserId();
+void SetUserId(const std::string &userId);
+std::string AppendUserId(const std::string &cmd);
+std::string GetMultiUserId(std::string &uid);
+std::string GetDisplayId();
+bool FindTypeOfCarSystem();
 };
 }
 }

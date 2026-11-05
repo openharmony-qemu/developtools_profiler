@@ -128,7 +128,10 @@ void Capture::TriggerGetCatchSocket()
 bool Capture::TakeScreenCap(const std::string &savePath) const
 {
     Rosen::DisplayManager &displayMgr = Rosen::DisplayManager::GetInstance();
-    std::shared_ptr<Media::PixelMap> pixelMap = displayMgr.GetScreenshot(displayMgr.GetDefaultDisplayId());
+    Rosen::DisplayId displayId = SPUtils::FindTypeOfCarSystem()
+                                        ? SPUtilesTye::StringToSometype<unsigned long>(SPUtils::GetDisplayId())
+                                        : displayMgr.GetDefaultDisplayId();
+    std::shared_ptr<Media::PixelMap> pixelMap = displayMgr.GetScreenshot(displayId);
     static constexpr int bitmapDepth = 8;
     if (pixelMap == nullptr) {
         LOGE("Failed to get display pixelMap");
