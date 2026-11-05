@@ -40,9 +40,8 @@ void Dubai::DumpDubaiFinish()
 void Dubai::MoveDubaiDb()
 {
     std::string result;
-    const std::string userId = SPUtils::GetUserId();
-    const std::string dubaiXpower = "/data/service/el2/" + userId + "/xpower/dubai.db";
-    const std::string Database = "/data/app/el2/" + userId + "/database/";
+    const std::string dubaiXpower = "/data/service/el2/" + SPUtils::GetUserId() + "/xpower/dubai.db";
+    const std::string Database = "/data/app/el2/" + SPUtils::GetUserId() + "/database/";
     const std::string PkgEntry = "/entry/rdb";
     const std::string dubaiDbPath = Database + dubaiPkgName + PkgEntry + "/dubai.db";
     LOGD("cpDubai: (%s) to (%s)",
