@@ -73,7 +73,7 @@ const std::string SMART_PERF_VERSION = "1.1.0";
 const std::string LOWERCASE_H(1, static_cast<char>(104));
 const std::string LOWERCASE_W(1, static_cast<char>(119));
 const std::string PRODUCT_NAME = LOWERCASE_H + LOWERCASE_W;
-static std::string USER_ID_OS = "100";
+static std::string g_userIdOs = "100";
 bool SPUtils::FileAccess(const std::string &fileName)
 {
     return (access(fileName.c_str(), F_OK) == 0);
@@ -1357,7 +1357,7 @@ bool SPUtils::ConvertTraceByTime(const std::string& inputPath, const std::string
 
 std::string SPUtils::GetUserId()
 {
-    return USER_ID_OS;
+    return g_userIdOs;
 }
 
 void SPUtils::SetUserId(const std::string &userId)
@@ -1365,12 +1365,12 @@ void SPUtils::SetUserId(const std::string &userId)
     if (userId.empty() || !std::all_of(userId.begin(), userId.end(), ::isdigit)) {
         return;
     }
-    USER_ID_OS = userId;
+    g_userIdOs = userId;
 }
 
 std::string SPUtils::AppendUserId(const std::string &cmd)
 {
-    return cmd + " -u " + USER_ID_OS;
+    return cmd + " -u " + g_userIdOs;
 }
 
 std::string SPUtils::GetMultiUserId(std::string &uid)
@@ -1383,7 +1383,7 @@ std::string SPUtils::GetMultiUserId(std::string &uid)
 
 std::string SPUtils::GetDisplayId()
 {
-    int32_t localId = SPUtilesTye::StringToSometype<int32_t>(USER_ID_OS);
+    int32_t localId = SPUtilesTye::StringToSometype<int32_t>(g_userIdOs);
     uint64_t displayId = -1;
     OHOS::AccountSA::OsAcountManager::GetForegroundOsAccountDisplayId(localId, displayId);
     return std::to_string(displayId);
