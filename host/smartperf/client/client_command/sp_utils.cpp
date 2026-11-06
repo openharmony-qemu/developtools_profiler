@@ -1377,15 +1377,21 @@ std::string SPUtils::GetMultiUserId(std::string &uid)
 {
     int32_t uidInt = SPUtilesTye::StringToSometype<int32_t>(uid);
     int32_t localId = 0;
-    OHOS::AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(uidInt, localId);
+    auto ret = OHOS::AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(uidInt, localId);
+    if (ret != 0) {
+        return "";
+    }
     return std::to_string(localId);
 }
 
 std::string SPUtils::GetDisplayId()
 {
     int32_t localId = SPUtilesTye::StringToSometype<int32_t>(g_userIdOs);
-    uint64_t displayId = -1;
-    OHOS::AccountSA::OsAccountManager::GetForegroundOsAccountDisplayId(localId, displayId);
+    uint64_t displayId = 0;
+    auto ret = OHOS::AccountSA::OsAccountManager::GetForegroundOsAccountDisplayId(localId, displayId);
+    if (ret != 0) {
+        return "";
+    }
     return std::to_string(displayId);
 }
 

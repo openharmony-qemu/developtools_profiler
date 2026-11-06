@@ -236,7 +236,6 @@ int main(int argc, char *argv[])
             return 0;
         }
     }
-    OHOS::SmartPerf::SPUtils::GetDisplayId();
     const int maxExpectedArgs = 100;
     std::string errorInfo;
     std::vector<std::string> vec;
@@ -247,11 +246,11 @@ int main(int argc, char *argv[])
     for (int i = 0; i < argc; i++) {
         vec.push_back(argv[i]);
     }
-    size_t vecNum = 2;
+    const size_t userIdArgCount = 2;
     for (size_t i = 1; i < vec.size(); i++) {
-        if (vec[i] == "u" && i + 1 < vec.size()) {
+        if (vec[i] == "-u" && i + 1 < vec.size()) {
             OHOS::SmartPerf::SPUtils::SetUserId(vec[i + 1]);
-            vec.erase(vec.begin() + i, vec.begin() + i + vecNum);
+            vec.erase(vec.begin() + i, vec.begin() + i + userIdArgCount);
             break;
         }
     }
