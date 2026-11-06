@@ -666,7 +666,7 @@ std::string FPS::GetHardenRefreshrate(std::string &screenInfo) const
     size_t activeModePos = std::string::npos;
     if (SPUtils::FindTypeOfCarSystem()) {
         activeModePos = FindCarActiveModePos(screenInfo);
-        if (activeModePos = std::string::npos) {
+        if (activeModePos == std::string::npos) {
             std::string displayId = SPUtils::GetDisplayId();
             LOGW("FPS::GetHardenRefreshrate cat system displayId = %s not matched", displayId.c_str());
         }

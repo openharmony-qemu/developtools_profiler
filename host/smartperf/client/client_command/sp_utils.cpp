@@ -1391,7 +1391,7 @@ std::string SPUtils::GetDisplayId()
 
 bool SPUtils::FindTypeOfCarSystem()
 {
-    const char *versionType "const.product.devicetype";
+    const char *versionType = "const.product.devicetype";
     if (OHOS::system::GetParameter(versionType, "Unknown") == "car") {
         return true;
     }
