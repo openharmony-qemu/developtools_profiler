@@ -125,7 +125,8 @@ void Capture::TriggerGetCatchSocket()
     }).detach();
 }
 
-bool Capture::TakeScreenCap(const std::string &savePath) const
+namespace {
+Rosen::DisplayId GetScreenDisplayId()
 {
     Rosen::DisplayManager &displayMgr = Rosen::DisplayManager::GetInstance();
     Rosen::DisplayId displayId = displayMgr.GetDefaultDisplayId();
@@ -136,12 +137,12 @@ bool Capture::TakeScreenCap(const std::string &savePath) const
                 SPUtilesTye::StringToSometype<unsigned long>(displayIdStr));
         }
     }
-    std::shared_ptr<Media::PixelMap> pixelMap = displayMgr.GetScreenshot(displayId);
+    return displayId;
+}
+
+bool WritePixelMapToPng(const std::shared_ptr<Media::PixelMap> &pixelMap, const std::string &savePath)
+{
     static constexpr int bitmapDepth = 8;
-    if (pixelMap == nullptr) {
-        LOGE("Failed to get display pixelMap");
-        return false;
-    }
     auto width = static_cast<uint32_t>(pixelMap->GetWidth());
     auto height = static_cast<uint32_t>(pixelMap->GetHeight());
     auto data = pixelMap->GetPixels();
@@ -180,6 +181,19 @@ bool Capture::TakeScreenCap(const std::string &savePath) const
     png_destroy_write_struct(&pngStruct, &pngInfo);
     (void)fclose(fp);
     return true;
+}
+}
+
+bool Capture::TakeScreenCap(const std::string &savePath) const
+{
+    Rosen::DisplayId displayId = GetScreenDisplayId();
+    Rosen::DisplayManager &displayMgr = Rosen::DisplayManager::GetInstance();
+    std::shared_ptr<Media::PixelMap> pixelMap = displayMgr.GetScreenshot(displayId);
+    if (pixelMap == nullptr) {
+        LOGE("Failed to get display pixelMap");
+        return false;
+    }
+    return WritePixelMapToPng(pixelMap, savePath);
 }
 void Capture::SetCollectionNum()
 {
