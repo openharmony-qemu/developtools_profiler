@@ -924,11 +924,11 @@ bool SPUtils::IsForeGround(const std::string &pkg)
     bool isFoundAppName = false;
     bool isForeground = false;
     std::string result;
-    std::string cmd;
+    std::vector<std::string> cmd = {};
     if (FindTypeOfCarSystem()) {
-        cmd = AppendUserId("aa dump -l");
+        cmd = {"aa", "dump", "-l", "-u", g_userIdOs};
     } else {
-        cmd = "hidumper -s AbilityManagerService -a -l";
+        cmd = {"hidumper", "-s", "AbilityManagerService", "-a", "-l"};
     }
     if (!SafeLoadExec(cmd, result)) {
         return false;
@@ -1385,14 +1385,14 @@ std::string SPUtils::GetDisplayId()
 {
     int32_t localId = SPUtilesTye::StringToSometype<int32_t>(g_userIdOs);
     uint64_t displayId = -1;
-    OHOS::AccountSA::OsAcountManager::GetForegroundOsAccountDisplayId(localId, displayId);
+    OHOS::AccountSA::OsAccountManager::GetForegroundOsAccountDisplayId(localId, displayId);
     return std::to_string(displayId);
 }
 
 bool SPUtils::FindTypeOfCarSystem()
 {
     const char *versionType "const.product.devicetype";
-    if (OHOS::SmartPerf::GetParameter(versionType, "Unknown") == "car") {
+    if (OHOS::system::GetParameter(versionType, "Unknown") == "car") {
         return true;
     }
     return false;

@@ -240,16 +240,16 @@ std::vector<std::vector<std::string>> StartUpDelay::GetAppProcInfor(const std::s
         if (line.find("SP_daemon") != std::string::npos) {
             continue;
         }
+        std::vector<std::string> eachRowOfProceInfor;
+        SPUtils::StrSplit(line, " ", eachRowOfProceInfor);
+        if (eachRowOfProceInfor.size() <= mainProcessPose) {
+            continue;
+        }
         if (SPUtils::FindTypeOfCarSystem()) {
             std::string userId = SPUtils::GetMultiUserId(eachRowOfProceInfor[0]);
             if (userId != SPUtils::GetUserId()) {
                 continue;
             }
-        }
-        std::vector<std::string> eachRowOfProceInfor;
-        SPUtils::StrSplit(line, " ", eachRowOfProceInfor);
-        if (eachRowOfProceInfor.size() <= mainProcessPose) {
-            continue;
         }
         for (const auto& procName : eachRowOfProceInfor) {
             if (procName == curPkgName) {
