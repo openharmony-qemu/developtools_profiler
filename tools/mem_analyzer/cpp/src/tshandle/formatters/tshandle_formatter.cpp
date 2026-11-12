@@ -255,7 +255,10 @@ std::string TshandleWriteParseJson(const TshandleParseResult& parsed, const std:
     JsonStreamWriter writer(outPath);
 
     json meta = BuildOutputMetaBase(ctx);
-    meta["sourceFileInfo"] = {{"zipFile", filePath}};
+    std::string filename = platform::Filename(filePath);
+    auto dotPos = filename.rfind('.');
+    std::string fileType = (dotPos != std::string::npos) ? filename.substr(dotPos + 1) : "";
+    meta["sourceFileInfo"] = {{"name", filePath}, {"fileType", fileType}};
 
     json content;
     content["summary"] = BuildSummary(parsed.CallStacks(), parsed.arktsClasses);
