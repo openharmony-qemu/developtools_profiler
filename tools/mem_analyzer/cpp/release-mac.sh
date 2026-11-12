@@ -20,7 +20,7 @@
 #   ./release-mac.sh --arch arm64                     # 仅构建 arm64
 #   ./release-mac.sh --arch x86_64                    # 仅构建 x86_64
 #   ./release-mac.sh --arch all                       # 同时构建 arm64 + x86_64
-#   ./release-mac.sh --cmake-path /path/to/cmake      # 指定 cmake 路径
+#   ./release-mac.sh --cmake-path path/to/cmake       # 指定 cmake 路径
 #   ./release-mac.sh --arch arm64 --cmake-path ...    # 组合使用
 #
 # 版本号自动从 src/utils/version.cpp 提取。
@@ -62,7 +62,7 @@ while [ $# -gt 0 ]; do
             shift 2
             ;;
         -h|--help)
-            echo "Usage: $0 [--arch arm64|x86_64|all] [--cmake-path /path/to/cmake]"
+            echo "Usage: $0 [--arch arm64|x86_64|all] [--cmake-path path/to/cmake]"
             exit 0
             ;;
         *)
@@ -126,7 +126,7 @@ check_env() {
         echo "  Install CMake:"
         echo "    brew install cmake"
         echo "    or download from https://cmake.org/download/"
-        echo "  Or specify --cmake-path /path/to/cmake"
+        echo "  Or specify --cmake-path path/to/cmake"
         failed=true
     else
         CMAKE_EXE="$cmake_exe"

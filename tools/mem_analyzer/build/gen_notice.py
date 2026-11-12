@@ -44,7 +44,7 @@ def _read_license_files(comp: Path, lic_files: str) -> list[str]:
         out.append("    License Text:")
         out.append("    ------------------------------------------------------------")
         for ln in lic_path.read_text(encoding="utf-8", errors="replace").splitlines():
-            out.append("    " + ln)
+            out.append("    {}".format(ln))
         out.append("    ------------------------------------------------------------")
     return out
 

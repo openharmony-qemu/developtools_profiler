@@ -33,8 +33,8 @@
 
   # 指定项目根目录和测试目录
   python build/compare_commits.py <base_commit> <new_commit> \
-      --project-root /path/to/project \
-      --test-dir /path/to/tests
+      --project-root path/to/project \
+      --test-dir path/to/tests
 
 自保护机制：
   脚本启动时会自动将自身复制到临时目录，从临时目录重新执行。
@@ -1212,7 +1212,7 @@ def parse_args() -> argparse.Namespace:
   python build/compare_commits.py abc1234 def5678
   python build/compare_commits.py abc1234 def5678 --skip-build \\
       --base-exe out/base/mem-analyzer.exe --new-exe out/new/mem-analyzer.exe
-  python build/compare_commits.py abc1234 def5678 --project-root /path/to/project
+  python build/compare_commits.py abc1234 def5678 --project-root path/to/project
   python build/compare_commits.py abc1234 def5678 --modules jsleak
   python build/compare_commits.py abc1234 def5678 --modules htrace,tshandle
         """
