@@ -260,7 +260,8 @@ void LoadStatisticStacks(HtraceParseContext& ctx,
     log::Logi("  Statistic mode: ", statisticGroups.size(), " groups.");
 
     if (statisticGroups.empty()) {
-        throw std::runtime_error("No records found in native_hook_statistic");
+        log::Loge("Statistic mode has no records, Generating empty report.");
+        return;
     }
 
     // Load frames for matching chains (reuse the same type filter in a subquery)
@@ -454,7 +455,8 @@ void LoadDetailStacks(HtraceParseContext& ctx,
     }
 
     if (allGroups.empty()) {
-        throw std::runtime_error("Detail mode: no outstanding allocations");
+        log::Loge("Detail mode has no outstanding allocations, Generating empty report.");
+        return;
     }
 
     // Sort by heap_size descending, then callchain_id
@@ -498,8 +500,7 @@ TraceDB ProcessHtraceDb(const std::string& dbPath, const std::string& category, 
     } else if (ctx.meta.mode == "detail") {
         LoadDetailStacks(ctx, allowedTypes, needAddrs, stacks);
     } else {
-        throw std::runtime_error(
-            "No valid call stack data found (both or neither of native_hook_statistic/native_hook)");
+        log::Loge("No valid call stack data found, Generating empty report.");
     }
 
     stacks.dict = std::move(ctx.dataDict);
