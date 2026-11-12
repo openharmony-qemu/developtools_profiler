@@ -56,28 +56,27 @@ static std::string AcpToUtf8(const std::string& acpStr)
 #endif
 
 // ============================================================================
-//  auto-detect fallback: 未指定子命令时按文件扩展名逐个处理
+//  auto-detect fallback: 未指定子命令时按文件扩展名处理首个位置参数
 // ============================================================================
 static int RunAutoDetect(const mem_analyzer::GlobalOptions& g)
 {
     mem_analyzer::log::Logi(mem_analyzer::style::Bold("=== Auto Detect Mode ==="));
     // 未指定子命令：各域算法参数取默认值（与历史行为一致）
+    // 单文件处理：多传的位置参数静默忽略（仅取 front()，由调用方保证 files 非空）。
     const mem_analyzer::RunContext ctx = mem_analyzer::MakeBaseRunContext(g);
-    bool allOk = true;
-    for (auto& f : g.files) {
-        auto* module = mem_analyzer::ModuleRegistry::Detect(f);
-        if (!module) {
-            mem_analyzer::log::Loge("Error: No parser found for file \"", f, "\"");
-            allOk = false;
-            continue;
-        }
+    int exitCode = 1;
+    const auto& f = g.files.front();
+    auto* module = mem_analyzer::ModuleRegistry::Detect(f);
+    if (!module) {
+        mem_analyzer::log::Loge("Error: No parser found for file \"", f, "\"");
+    } else {
         mem_analyzer::log::Logd("auto-detect: ", f, " -> module '", module->Name(), "'");
-        if (!mem_analyzer::ProcessFile(f, *module, ctx)) {
-            allOk = false;
+        if (mem_analyzer::ProcessFile(f, *module, ctx)) {
+            exitCode = 0;
         }
     }
     mem_analyzer::log::Logi(mem_analyzer::style::Bold("=== Auto detect processing completed ==="));
-    return allOk ? 0 : 1;
+    return exitCode;
 }
 
 /**

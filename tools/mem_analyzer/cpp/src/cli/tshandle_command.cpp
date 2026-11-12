@@ -63,20 +63,19 @@ public:
         // 与历史 Config::set_tshandle_top_n 一致：非正值回退默认
         ctx.tshandle.topN = opt_.topN > 0 ? opt_.topN : defaults::TSHANDLE_TOP_N;
 
-        bool allOk = true;
-        for (auto& f : opt_.files) {
-            auto* module = ModuleRegistry::FindByExtension("zip");
-            if (!module) {
-                log::Loge("Error: No parser found for zip files");
-                allOk = false;
-                continue;
-            }
-            if (!ProcessFile(f, *module, ctx)) {
-                allOk = false;
-            }
+        if (opt_.files.empty()) {
+            log::Loge("Error: tshandle requires a zip file. ");
+            return 1;
+        }
+        int exitCode = 1;
+        auto* module = ModuleRegistry::FindByExtension("zip");
+        if (!module) {
+            log::Loge("Error: No parser found for zip files");
+        } else if (ProcessFile(opt_.files.front(), *module, ctx)) {
+            exitCode = 0;
         }
         log::Logi(style::Bold("=== Tshandle processing completed ==="));
-        return allOk ? 0 : 1;
+        return exitCode;
     }
 };
 
