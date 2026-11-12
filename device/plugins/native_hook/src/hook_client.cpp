@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 
+#include <chrono>
 #include <climits>
 #include <cstdint>
 #include <dlfcn.h>
@@ -27,6 +28,7 @@
 #include <sys/mman.h>
 #include <unordered_map>
 #include <unordered_set>
+#include <thread>
 #include "dfx_regs_get.h"
 #include "common.h"
 #include "logging.h"
@@ -72,6 +74,7 @@ std::shared_ptr<AddressHandler> g_addrHandler = nullptr;
 std::vector<std::pair<uint64_t, uint64_t>> g_filterStaLibRange;
 std::vector<std::pair<uint64_t, uint64_t>> g_targetLibRange;
 std::shared_ptr<HookSocketClient> g_hookClient {nullptr};
+std::atomic<int> g_hookClientUseCount {0};
 std::atomic<int> g_sharedMemCount = 1;
 
 #if defined(__aarch64__)
@@ -356,6 +359,10 @@ void* ohos_release_on_end(void*)
         g_hookClient->SendEndMsg();
         PERF_PRINT_RESULTS();
         g_hookClient->Flush();
+    }
+    const uint timeSleep = 10;
+    while (g_hookClientUseCount.load(std::memory_order_acquire) > 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(timeSleep));
     }
     g_addrHandler = nullptr;
     g_hookClient = nullptr;
