@@ -341,9 +341,9 @@ std::string NavBarHelpCenterContent()
   </div>
 
   <div class="help-section help-links">
-    <a class="help-link" href="https://gitcode.com/openharmony/developtools_profiler/tree/master/tools/mem_analyzer/releases" target="_blank">
+    <a class="help-link" href="https://gitcode.com/openharmony/developtools_profiler/releases" target="_blank">
       <span class="help-link-label">工具下载</span>
-      <span class="help-link-url">https://gitcode.com/openharmony/developtools_profiler/tree/master/tools/mem_analyzer/releases</span>
+      <span class="help-link-url">https://gitcode.com/openharmony/developtools_profiler/releases</span>
       <span class="help-chevron" aria-hidden="true"></span>
     </a>
     <a class="help-link" href="https://gitcode.com/openharmony/developtools_profiler/tree/master/tools/mem_analyzer/blob/master/docs/usage.md" target="_blank">
