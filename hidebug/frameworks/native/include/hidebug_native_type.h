@@ -129,6 +129,17 @@ struct RssInfo {
     */
     uint32_t swapRss = 0;
 };
+
+struct ProfilerConfig {
+    uint32_t maxDurationSec = 900;
+    uint32_t filterSize = 1024;
+    uint32_t maxStackDepth = 30;
+    uint32_t maxAsyncNestingDepth = 1;
+    uint32_t maxAsyncTaskStackDepth = 16;
+    uint32_t statisticsIntervalSec = 10;
+    uint32_t sampleIntervalBytes = 384;
+    bool discardDestroyed = true;
+};
 }
 }
 

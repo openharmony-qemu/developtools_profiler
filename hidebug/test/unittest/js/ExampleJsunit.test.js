@@ -1326,3 +1326,251 @@ describe("HidebugJsTest", function () {
         }
     })
 })
+
+describe('HidebugProfilerJsTest', function () {
+    const INVALID_PARAM = 401
+    const INVALID_MAX_DURATION = 11400411
+    const INVALID_FILTER_SIZE = 11400412
+    const INVALID_STACK_DEPTH = 11400413
+    const INVALID_STATISTICS_INTERVAL = 11400414
+    const INVALID_SAMPLE_INTERVAL = 11400415
+    const INVALID_NESTING_DEPTH = 11400431
+    const INVALID_ASYNC_STACK_DEPTH = 11400432
+    const validCallback = () => {}
+
+    async function expectRejectCode(fn, expectedCode) {
+        try {
+            await fn()
+            expect(false).assertTrue()
+        } catch (e) {
+            expect(Number(e.code)).assertEqual(expectedCode)
+        }
+    }
+
+    beforeAll(function () {
+        console.info('HidebugProfilerJsTest beforeAll called')
+    })
+
+    afterAll(async function () {
+        console.info('HidebugProfilerJsTest afterAll called')
+        // ensure no profiler session leaks across the suite
+        try {
+            await hidebug.stopProfiler()
+        } catch (e) {
+            console.info('afterAll stopProfiler: ' + e.code)
+        }
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0100
+     * @tc.name    StartProfilerWithNoArgs
+     * @tc.desc    startProfiler with no arguments rejects 401.
+     */
+    it('StartProfilerWithNoArgs', 0, async function (done) {
+        await expectRejectCode(() => hidebug.startProfiler(), INVALID_PARAM)
+        done()
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0101
+     * @tc.name    StartProfilerWithInvalidType
+     * @tc.desc    startProfiler with non-number type rejects 401.
+     */
+    it('StartProfilerWithInvalidType', 0, async function (done) {
+        await expectRejectCode(() => hidebug.startProfiler('native', validCallback), INVALID_PARAM)
+        done()
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0102
+     * @tc.name    StartProfilerWithInvalidCallback
+     * @tc.desc    startProfiler with non-function callback rejects 401.
+     */
+    it('StartProfilerWithInvalidCallback', 0, async function (done) {
+        await expectRejectCode(() => hidebug.startProfiler(hidebug.ProfilerResourceType.NATIVE,
+            'callback'), INVALID_PARAM)
+        done()
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0103
+     * @tc.name    StartProfilerWithNonObjectConfig
+     * @tc.desc    startProfiler with non-object third parameter rejects 401.
+     */
+    it('StartProfilerWithNonObjectConfig', 0, async function (done) {
+        await expectRejectCode(() => hidebug.startProfiler(hidebug.ProfilerResourceType.NATIVE,
+            validCallback, 123), INVALID_PARAM)
+        done()
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0104
+     * @tc.name    StartProfilerWithInvalidFieldType
+     * @tc.desc    startProfiler with string-typed maxStackDepth rejects 401.
+     */
+    it('StartProfilerWithInvalidFieldType', 0, async function (done) {
+        await expectRejectCode(() => hidebug.startProfiler(hidebug.ProfilerResourceType.NATIVE,
+            validCallback, { maxStackDepth: '30' }), INVALID_PARAM)
+        done()
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0105
+     * @tc.name    StartProfilerWithInvalidDiscardType
+     * @tc.desc    startProfiler with string-typed discardDestroyed rejects 401.
+     */
+    it('StartProfilerWithInvalidDiscardType', 0, async function (done) {
+        await expectRejectCode(() => hidebug.startProfiler(hidebug.ProfilerResourceType.NATIVE,
+            validCallback, { discardDestroyed: 'true' }), INVALID_PARAM)
+        done()
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0110
+     * @tc.name    StartProfilerWithZeroDuration
+     * @tc.desc    maxDurationSec=0 rejects 11400411 (local range check).
+     */
+    it('StartProfilerWithZeroDuration', 0, async function (done) {
+        await expectRejectCode(() => hidebug.startProfiler(hidebug.ProfilerResourceType.NATIVE,
+            validCallback, { maxDurationSec: 0 }), INVALID_MAX_DURATION)
+        done()
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0111
+     * @tc.name    StartProfilerWithTooLargeDuration
+     * @tc.desc    maxDurationSec=3601 rejects 11400411.
+     */
+    it('StartProfilerWithTooLargeDuration', 0, async function (done) {
+        await expectRejectCode(() => hidebug.startProfiler(hidebug.ProfilerResourceType.NATIVE,
+            validCallback, { maxDurationSec: 3601 }), INVALID_MAX_DURATION)
+        done()
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0112
+     * @tc.name    StartProfilerWithZeroFilterSize
+     * @tc.desc    filterSize=0 rejects 11400412.
+     */
+    it('StartProfilerWithZeroFilterSize', 0, async function (done) {
+        await expectRejectCode(() => hidebug.startProfiler(hidebug.ProfilerResourceType.NATIVE,
+            validCallback, { filterSize: 0 }), INVALID_FILTER_SIZE)
+        done()
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0113
+     * @tc.name    StartProfilerWithZeroStackDepth
+     * @tc.desc    maxStackDepth=0 rejects 11400413.
+     */
+    it('StartProfilerWithZeroStackDepth', 0, async function (done) {
+        await expectRejectCode(() => hidebug.startProfiler(hidebug.ProfilerResourceType.NATIVE,
+            validCallback, { maxStackDepth: 0 }), INVALID_STACK_DEPTH)
+        done()
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0114
+     * @tc.name    StartProfilerWithTooLargeStackDepth
+     * @tc.desc    maxStackDepth=31 rejects 11400413.
+     */
+    it('StartProfilerWithTooLargeStackDepth', 0, async function (done) {
+        await expectRejectCode(() => hidebug.startProfiler(hidebug.ProfilerResourceType.NATIVE,
+            validCallback, { maxStackDepth: 31 }), INVALID_STACK_DEPTH)
+        done()
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0115
+     * @tc.name    StartProfilerWithZeroStatisticsInterval
+     * @tc.desc    statisticsIntervalSec=0 rejects 11400414.
+     */
+    it('StartProfilerWithZeroStatisticsInterval', 0, async function (done) {
+        await expectRejectCode(() => hidebug.startProfiler(hidebug.ProfilerResourceType.NATIVE,
+            validCallback, { statisticsIntervalSec: 0 }), INVALID_STATISTICS_INTERVAL)
+        done()
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0116
+     * @tc.name    StartProfilerWithTooSmallSampleInterval
+     * @tc.desc    sampleIntervalBytes=383 rejects 11400415.
+     */
+    it('StartProfilerWithTooSmallSampleInterval', 0, async function (done) {
+        await expectRejectCode(() => hidebug.startProfiler(hidebug.ProfilerResourceType.NATIVE,
+            validCallback, { sampleIntervalBytes: 383 }), INVALID_SAMPLE_INTERVAL)
+        done()
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0117
+     * @tc.name    StartProfilerWithTooLargeNestingDepth
+     * @tc.desc    maxAsyncNestingDepth=17 rejects 11400431.
+     */
+    it('StartProfilerWithTooLargeNestingDepth', 0, async function (done) {
+        await expectRejectCode(() => hidebug.startProfiler(hidebug.ProfilerResourceType.NATIVE,
+            validCallback, { maxAsyncNestingDepth: 17 }), INVALID_NESTING_DEPTH)
+        done()
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0118
+     * @tc.name    StartProfilerWithTooLargeAsyncTaskStackDepth
+     * @tc.desc    maxAsyncTaskStackDepth=257 rejects 11400432.
+     */
+    it('StartProfilerWithTooLargeAsyncTaskStackDepth', 0, async function (done) {
+        await expectRejectCode(() => hidebug.startProfiler(hidebug.ProfilerResourceType.NATIVE,
+            validCallback, { maxAsyncTaskStackDepth: 257 }), INVALID_ASYNC_STACK_DEPTH)
+        done()
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0120
+     * @tc.name    ProfilerResourceTypeEnumValues
+     * @tc.desc    enum values match JS API definition (0-7).
+     */
+    it('ProfilerResourceTypeEnumValues', 0, function () {
+        expect(hidebug.ProfilerResourceType.FD).assertEqual(0)
+        expect(hidebug.ProfilerResourceType.THREAD).assertEqual(1)
+        expect(hidebug.ProfilerResourceType.NATIVE).assertEqual(2)
+        expect(hidebug.ProfilerResourceType.GPU).assertEqual(3)
+        expect(hidebug.ProfilerResourceType.GLOBAL_HANDLE).assertEqual(4)
+        expect(hidebug.ProfilerResourceType.DMA).assertEqual(5)
+        expect(hidebug.ProfilerResourceType.ASHMEM).assertEqual(6)
+        expect(hidebug.ProfilerResourceType.COMPOSITE_HEAP).assertEqual(7)
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0130
+     * @tc.name    StopProfilerWithoutStart
+     * @tc.desc    stopProfiler without a running session rejects 11400422 (device/SA dependent).
+     */
+    it('StopProfilerWithoutStart', 0, async function (done) {
+        try {
+            await hidebug.stopProfiler()
+            expect(true).assertFalse()
+        } catch (e) {
+            console.info(`StopProfilerWithoutStart code: ${e.code}`)
+            const accepted = [11400422, 11400430]
+            expect(accepted.includes(Number(e.code))).assertTrue()
+        }
+        done()
+    })
+
+    /**
+     * @tc.number  SUB_HiDebug_Profiler_JS_0131
+     * @tc.name    StartProfilerZeroNestingAccepted
+     * @tc.desc    maxAsyncNestingDepth=0 passes local validation (device/SA dependent start result).
+     */
+    it('StartProfilerZeroNestingAccepted', 0, async function (done) {
+        try {
+            await hidebug.startProfiler(hidebug.ProfilerResourceType.NATIVE, validCallback,
+                { maxAsyncNestingDepth: 0, maxDurationSec: 1 })
+            await hidebug.stopProfiler()
+        } catch (e) {
+            // 401 or 11400431 here would mean local range check wrongly rejects 0
+            expect(Number(e.code) === 401 || Number(e.code) === 11400431).assertFalse()
+        }
+        done()
+    })
+})

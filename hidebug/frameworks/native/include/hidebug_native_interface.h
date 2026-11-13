@@ -16,6 +16,7 @@
 #ifndef HIVIEWDFX_HIDEBUG_NATIVE_INTERFACE_H
 #define HIVIEWDFX_HIDEBUG_NATIVE_INTERFACE_H
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -58,6 +59,9 @@ public:
     virtual std::optional<int32_t> GetGraphicsMemory() = 0;
     virtual std::optional<GraphicsMemorySummary> GetGraphicsMemorySummary(uint32_t interval) = 0;
     virtual std::optional<RssInfo> GetRssInfo() = 0;
+    virtual HiDebug_ErrorCode StartProfiler(int32_t type, const ProfilerConfig& config,
+        std::function<void(int32_t, const std::string&)> callback) = 0;
+    virtual HiDebug_ErrorCode StopProfiler() = 0;
 };
 }
 }

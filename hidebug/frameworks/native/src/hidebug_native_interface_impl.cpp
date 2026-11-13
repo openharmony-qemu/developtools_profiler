@@ -15,6 +15,7 @@
 
 #include "hidebug_native_interface.h"
 #include "dfx_signal_handler.h"
+#include "native_memory_profiler_sa_client_manager.h"
 
 #include <chrono>
 #include <cstdio>
@@ -183,6 +184,90 @@ TraceErrorCode ConvertTraceErrorCode(uint32_t traceErrorCode)
             return TRACE_ABNORMAL;
     }
 }
+
+std::mutex g_profilerCallbackMutex;
+std::function<void(int32_t, const std::string&)> g_profilerCallback;
+int32_t g_profilerType = 0;
+uint32_t g_profilerSlotEpoch = 0;
+uint32_t g_profilerEpochCounter = 0;
+
+using ResProfilerErrorCode = OHOS::Developtools::NativeDaemon::ResProfilerErrorCode;
+constexpr std::pair<int32_t, HiDebug_ErrorCode> RES_PROF_ERR_CODE_MAP[] = {
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_SUCCESS),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_SUCCESS},
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_INVALID_ARG),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_INVALID_ARG},
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_MAX_DURATION_INVALID_ARG),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_INVALID_MAX_DURATION},
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_FILTER_SIZE_INVALID_ARG),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_INVALID_FILTER_SIZE},
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_MAX_STACK_DEPTH_INVALID_ARG),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_INVALID_MAX_STACK_DEPTH},
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_STATISTICS_INTERVAL_INVALID_ARG),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_INVALID_STATISTICS_INTERVAL},
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_SAMPLE_INTERVAL_INVALID_ARG),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_INVALID_SAMPLE_INTERVAL},
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_RESOURCE_TYPE_INVALID_ARG),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_INVALID_RESOURCE_TYPE},
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_PERMISSION_DENIED),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_PERMISSION_DENIED},
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_ALREADY_STARTED),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_ALREADY_STARTED},
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_NOT_STARTED),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_NOT_STARTED},
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_PROCESS_OVERLIMIT),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_PROCESS_OVERLIMIT},
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_CONFLICT),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_CONFLICT},
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_AUTO_STOPPED_BY_DURATION),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_AUTO_STOPPED_BY_DURATION},
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_DAILY_QUOTA_EXCEEDED),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_DAILY_QUOTA_EXCEEDED},
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_CPU_OVERLOADED),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_CPU_OVERLOADED},
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_MEM_PRESSURE_CRITICAL),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_MEM_PRESSURE_CRITICAL},
+    {static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_STORAGE_PRESSURE_CRITICAL),
+        HiDebug_ErrorCode::HIDEBUG_RES_PROF_STORAGE_PRESSURE_CRITICAL},
+};
+
+HiDebug_ErrorCode ConvertProfilerErrorCode(int32_t errCode)
+{
+    for (const auto& [code, hidebugCode] : RES_PROF_ERR_CODE_MAP) {
+        if (code == errCode) {
+            return hidebugCode;
+        }
+    }
+    return HiDebug_ErrorCode::HIDEBUG_RES_PROF_FAILURE;
+}
+
+void DispatchProfilingResult(uint32_t sessionEpoch, int32_t errCode, const std::string& path)
+{
+    HILOG_INFO(LOG_CORE, "DispatchProfilingResult, epoch: %{public}u, errCode: %{public}d.",
+        sessionEpoch, errCode);
+    std::function<void(int32_t, const std::string&)> cb;
+    int32_t cbType = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_profilerCallbackMutex);
+        if (sessionEpoch != g_profilerSlotEpoch) {
+            HILOG_INFO(LOG_CORE, "Stale profiler callback dropped, epoch: %{public}u, slot: %{public}u.",
+                sessionEpoch, g_profilerSlotEpoch);
+            return; // stale callback from a previous session; keep current slot intact
+        }
+        cb = std::move(g_profilerCallback);
+        cbType = g_profilerType;
+        g_profilerCallback = nullptr;
+    }
+    if (cb) {
+        HiDebug_ErrorCode code = ConvertProfilerErrorCode(errCode);
+        if (code == HiDebug_ErrorCode::HIDEBUG_RES_PROF_SUCCESS ||
+            code == HiDebug_ErrorCode::HIDEBUG_RES_PROF_AUTO_STOPPED_BY_DURATION) {
+            cb(cbType, path);
+        } else {
+            cb(cbType, "");
+        }
+    }
+}
 }
 
 class HidebugNativeInterfaceImpl : public HidebugNativeInterface {
@@ -210,6 +295,9 @@ public:
     std::optional<int32_t> GetGraphicsMemory() override;
     std::optional<GraphicsMemorySummary> GetGraphicsMemorySummary(uint32_t interval) override;
     std::optional<RssInfo> GetRssInfo() override;
+    HiDebug_ErrorCode StartProfiler(int32_t type, const ProfilerConfig& config,
+        std::function<void(int32_t, const std::string&)> callback) override;
+    HiDebug_ErrorCode StopProfiler() override;
 private:
     bool CheckTraceErrorCode();
     void SubmitDelayedTask();
@@ -636,6 +724,60 @@ void RequestTraceCallBackImpl::OnTraceResponse(uint32_t retCode, const std::stri
 const char* HidebugNativeInterfaceImpl::GetAppRunningUniqueId()
 {
     return DFX_GetAppRunningUniqueId();
+}
+
+HiDebug_ErrorCode HidebugNativeInterfaceImpl::StartProfiler(int32_t type,
+    const ProfilerConfig& config,
+    std::function<void(int32_t, const std::string&)> callback)
+{
+    OHOS::Developtools::NativeDaemon::MemAPIConfig profilerConfig;
+    profilerConfig.maxDuration = config.maxDurationSec;
+    profilerConfig.filterSize = config.filterSize;
+    profilerConfig.maxStackDepth = config.maxStackDepth;
+    profilerConfig.statisticsInterval = config.statisticsIntervalSec;
+    profilerConfig.sampleInterval = config.sampleIntervalBytes;
+    profilerConfig.asyncNestingDepth = config.maxAsyncNestingDepth;
+    profilerConfig.nestedAsyncStackEnable = (config.maxAsyncNestingDepth > 0);
+    profilerConfig.asyncTaskStackDepth = config.maxAsyncTaskStackDepth;
+    profilerConfig.discardDestroyedTraces = config.discardDestroyed;
+    uint32_t sessionEpoch = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_profilerCallbackMutex);
+        if (g_profilerCallback != nullptr) {
+            HILOG_ERROR(LOG_CORE, "StartProfiler failed, session already running.");
+            return HiDebug_ErrorCode::HIDEBUG_RES_PROF_ALREADY_STARTED;
+        }
+        sessionEpoch = ++g_profilerEpochCounter;
+        g_profilerCallback = std::move(callback);
+        g_profilerType = type;
+        g_profilerSlotEpoch = sessionEpoch;
+    }
+    auto profilingCallback = [sessionEpoch](int32_t errCode, const std::string& path) {
+        DispatchProfilingResult(sessionEpoch, errCode, path);
+    };
+    int32_t ret = OHOS::Developtools::NativeDaemon::NativeMemoryProfilerSaClientManager::
+        StartProfilerByType(type, &profilerConfig, profilingCallback);
+    if (ret != static_cast<int32_t>(ResProfilerErrorCode::RES_PROF_SUCCESS)) {
+        HILOG_ERROR(LOG_CORE, "StartProfilerByType failed, ret: %{public}d.", ret);
+        std::lock_guard<std::mutex> lock(g_profilerCallbackMutex);
+        g_profilerCallback = nullptr;
+    }
+    return ConvertProfilerErrorCode(ret);
+}
+
+HiDebug_ErrorCode HidebugNativeInterfaceImpl::StopProfiler()
+{
+    constexpr int32_t saRetOk = 0;
+    HILOG_INFO(LOG_CORE, "StopProfiler begin.");
+    int32_t ret = OHOS::Developtools::NativeDaemon::NativeMemoryProfilerSaClientManager::Stop();
+    if (ret != saRetOk) {
+        HILOG_ERROR(LOG_CORE, "StopProfiler failed, ret: %{public}d.", ret);
+        std::lock_guard<std::mutex> lock(g_profilerCallbackMutex);
+        g_profilerCallback = nullptr;
+        return ConvertProfilerErrorCode(ret);
+    }
+    HILOG_INFO(LOG_CORE, "StopProfiler success.");
+    return HiDebug_ErrorCode::HIDEBUG_RES_PROF_SUCCESS;
 }
 }
 }

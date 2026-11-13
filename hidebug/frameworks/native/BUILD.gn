@@ -49,6 +49,8 @@ ohos_shared_library("hidebug_native") {
     "src/hidebug_util.cpp",
   ]
 
+  deps = [ "//developtools/profiler/device/plugins/native_daemon:libnative_daemon_client" ]
+
   external_deps = [
     "ability_base:configuration",
     "ability_runtime:app_context",
@@ -67,6 +69,8 @@ ohos_shared_library("hidebug_native") {
     "icu:shared_icuuc",
     "init:libbegetutil",
     "ipc:ipc_single",
+    "safwk:system_ability_fwk",
+    "samgr:samgr_proxy",
     "storage_service:storage_manager_acl",
   ]
 }
