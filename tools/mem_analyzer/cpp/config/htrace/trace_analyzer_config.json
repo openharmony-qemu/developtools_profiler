@@ -1,15 +1,6 @@
 {
   "version": "1.0",
 
-  "algorithm": {
-    "low_threshold": 1024,
-    "appro_rel_ratio": 10,
-    "appro_rel_cap": 10485760,
-    "appro_ratio_threshold": 30,
-    "orphan_rel_ratio": 1,
-    "orphan_rel_cap": 10485760
-  },
-
   "symbol_classification_rules": [
     {
       "type": "system",
