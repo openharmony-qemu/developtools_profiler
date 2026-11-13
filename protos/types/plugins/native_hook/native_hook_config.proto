@@ -80,4 +80,5 @@ message NativeHookConfig {
     bool discard_destroyed_traces = 45;
     bool mmap_specific_addr_only = 46;
     bool container_mode = 47;
+    bool full_analysis_enable = 48;
 }

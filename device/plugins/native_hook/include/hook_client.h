@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <pthread.h>
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <mutex>
 #include <unordered_map>
@@ -57,6 +58,10 @@ extern std::vector<std::pair<uint64_t, uint64_t>> g_filterStaLibRange;
 extern std::recursive_timed_mutex g_FilterMapMutex;
 extern std::shared_ptr<HookSocketClient> g_hookClient;
 extern std::atomic<int> g_sharedMemCount;
+extern std::atomic<bool> g_syncStart;
+extern std::atomic<bool> g_configApplied;
+extern std::condition_variable g_syncStartCond;
+extern std::mutex g_syncStartMutex;
 
 pid_t GetCurThreadId();
 
@@ -64,7 +69,7 @@ EXPORT_API bool ohos_malloc_hook_initialize(const MallocDispatchType*, bool*, co
 EXPORT_API bool ohos_malloc_hook_get_hook_flag(void);
 EXPORT_API bool ohos_malloc_hook_set_hook_flag(bool);
 EXPORT_API void ohos_malloc_hook_finalize(void);
-EXPORT_API bool ohos_malloc_hook_on_start(void (*disableHookCallback)());
+EXPORT_API bool ohos_malloc_hook_on_start(void (*disableHookCallback)(), bool syncStart);
 EXPORT_API bool ohos_malloc_hook_on_end(void);
 EXPORT_API void* ohos_malloc_hook_malloc(size_t);
 EXPORT_API void* ohos_malloc_hook_realloc(void*, size_t);
@@ -97,6 +102,8 @@ using ArkTsHookFn = void (*)(void);
 using ArkTsHookResolver = ArkTsHookFn (*)(const char* name);
 void EnableArkTsHookIfNeeded(unsigned long long traceMask);
 void DisableArkTsHookIfNeeded();
+void WaitForHookConfigApplied();
+void NotifyHookConfigApplied();
 #ifdef NATIVE_HOOK_UT
 void SetArkTsHookResolver(ArkTsHookResolver resolver);
 void ResetArkTsHookResolver();

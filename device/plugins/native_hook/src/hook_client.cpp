@@ -73,6 +73,10 @@ std::vector<std::pair<uint64_t, uint64_t>> g_filterStaLibRange;
 std::vector<std::pair<uint64_t, uint64_t>> g_targetLibRange;
 std::shared_ptr<HookSocketClient> g_hookClient {nullptr};
 std::atomic<int> g_sharedMemCount = 1;
+std::atomic<bool> g_syncStart {false};
+std::atomic<bool> g_configApplied {false};
+std::condition_variable g_syncStartCond;
+std::mutex g_syncStartMutex;
 
 #if defined(__aarch64__)
 std::shared_ptr<AddressHandler> g_wholeAddrHandler = nullptr;
@@ -255,6 +259,28 @@ uint32_t GetTagId(const char* tagName, unsigned long long mask = 0)
     return TAG_ID_PENDING;
 }
 
+void WaitForHookConfigApplied()
+{
+    if (!g_syncStart.load()) {
+        return;
+    }
+    PROFILER_LOG_INFO(LOG_CORE, "MallocHookStart sync wait for ApplyClientConfig");
+    std::unique_lock<std::mutex> lock(g_syncStartMutex);
+    g_syncStartCond.wait_for(lock, std::chrono::seconds(5),
+        [] { return g_configApplied.load(); });
+    PROFILER_LOG_INFO(LOG_CORE, "MallocHookStart sync wait done, applied=%d",
+        g_configApplied.load());
+}
+
+void NotifyHookConfigApplied()
+{
+    if (!g_syncStart.load()) {
+        return;
+    }
+    g_configApplied = true;
+    g_syncStartCond.notify_one();
+}
+
 void* MallocHookStart(void* disableHookCallback)
 {
     std::lock_guard<std::recursive_timed_mutex> guard(g_ClientMutex);
@@ -284,6 +310,7 @@ void* MallocHookStart(void* disableHookCallback)
             g_midPartHandler = nullptr;
 #endif
             g_hookReady = true;
+            WaitForHookConfigApplied();
         } else {
             void (*callback)() = reinterpret_cast<void (*)()>(disableHookCallback);
             if (callback != nullptr) {
@@ -329,8 +356,19 @@ static bool InitTheadKey()
     return true;
 }
 
-bool ohos_malloc_hook_on_start(void (*disableHookCallback)())
+bool ohos_malloc_hook_on_start(void (*disableHookCallback)(), bool syncStart)
 {
+    if (syncStart) {
+        g_syncStart = true;
+        g_configApplied = false;
+        MallocHookStart(reinterpret_cast<void*>(disableHookCallback));
+        g_syncStart = false;
+        if (!InitTheadKey()) {
+            disableHookCallback();
+            return false;
+        }
+        return true;
+    }
     pthread_t threadStart;
     if (pthread_create(&threadStart, nullptr, MallocHookStart, reinterpret_cast<void*>(disableHookCallback)) != 0) {
         disableHookCallback();
