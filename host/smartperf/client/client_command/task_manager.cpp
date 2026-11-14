@@ -224,10 +224,12 @@ std::map<std::string, std::string> TaskManager::TaskFun(SpProfiler* pro, uint32_
 {
     auto mapRes = pro->ItemData();
     if (record) {
-        if (g_datas.switch_) {
-            g_datas.datasA_[batch].insert(mapRes.begin(), mapRes.end());
+        ThreadLocal& local = g_datas;
+        std::lock_guard<std::mutex> lock(mtx_);
+        if (local.switch_) {
+            local.datasA_[batch].insert(mapRes.begin(), mapRes.end());
         } else {
-            g_datas.datasB_[batch].insert(mapRes.begin(), mapRes.end());
+            local.datasB_[batch].insert(mapRes.begin(), mapRes.end());
         }
     }
     return mapRes;
@@ -235,6 +237,7 @@ std::map<std::string, std::string> TaskManager::TaskFun(SpProfiler* pro, uint32_
 
 void TaskManager::CollectThreadsData()
 {
+    std::lock_guard<std::mutex> lock(mtx_);
     for (auto& item : threadLocals_) {
         if (item == nullptr) {
             continue;
@@ -243,7 +246,12 @@ void TaskManager::CollectThreadsData()
         std::map<uint32_t, std::map<std::string, std::string>>& datas =
             (running_ ^ item->switch_) ? item->datasA_ : item->datasB_;
 
-        CollectData(datas);
+        for (auto& [k, v] : datas) {
+            if (v.empty()) {
+                continue;
+            }
+            datas_[k].merge(v);
+        }
         std::map<uint32_t, std::map<std::string, std::string>>().swap(datas);
     }
 }

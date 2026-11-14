@@ -223,9 +223,7 @@ namespace OHOS {
                 LOGE("Receive gpuPerfInfos is empty!");
                 return -1;
             }
-
             GpuCounter &gpuCounterInstance = GpuCounter::GetInstance();
-
             for (const auto& gpuPerfInfo : gpuPerfInfos) {
                 unsigned int gpuCounterBackSize = gpuCounter.size();
                 gpuCounter.push_back(gpuPerfInfo);
@@ -256,11 +254,13 @@ namespace OHOS {
                 }
                 backData->duration = static_cast<int32_t>(durationTime);
                 std::string gpuPerfInfoItemStr = GetGpuPerfInfoItem(backData);
-                gpuCounterInstance.GetGpuCounterData().push_back(gpuPerfInfoItemStr);
-                gpuCounterInstance.GetGpuCounterSaveReportData().push_back(gpuPerfInfoItemStr);
+                {
+                    std::lock_guard<std::mutex> lock(gpuCounterInstance.GetGpuCounterLock());
+                    gpuCounterInstance.GetGpuCounterData().push_back(gpuPerfInfoItemStr);
+                    gpuCounterInstance.GetGpuCounterSaveReportData().push_back(gpuPerfInfoItemStr);
+                }
                 GetRealTime(backData);
             }
-
             if (gpuPerfInfos[0].remainTime <= restartTime) {
                 gpuCounterInstance.StartCollect(GpuCounter::GC_RESTART);
             }

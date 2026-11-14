@@ -15,6 +15,7 @@
 #ifndef CAPTURE_H
 #define CAPTURE_H
 #include "sp_profiler.h"
+#include <atomic>
 namespace OHOS {
 namespace SmartPerf {
 class Capture : public SpProfiler {
@@ -25,9 +26,9 @@ public:
         static Capture instance;
         return instance;
     }
-    // 截图线程
-    void ThreadGetCatch();
-    void ThreadGetCatchSocket();
+    // 截图线程(captureTime 由调用线程快照传入，禁止detached线程读this->curtime)
+    void ThreadGetCatch(long long captureTime);
+    void ThreadGetCatchSocket(long long captureTime);
     // 触发线程
     void TriggerGetCatch();
     void TriggerGetCatchSocket();
@@ -40,7 +41,8 @@ private:
     Capture(const Capture &);
     Capture &operator = (const Capture &);
     bool isSocketMessage = false;
-    int callNum = 0;
+    //ItemData可能被线程池worker与socket旁路并发调用，fetch_add保证RMW原子，避免读-改-写交错
+    std::atomic<int> callNum {0};
     long long curTime = 0.0;
 };
 }

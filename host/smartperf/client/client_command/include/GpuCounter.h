@@ -22,6 +22,7 @@
 #include "../interface/GpuCounterCallback.h"
 #include "thread"
 #include "mutex"
+#include "atomic"
 
 namespace OHOS {
     namespace SmartPerf {
@@ -62,7 +63,8 @@ namespace OHOS {
             GpuCounter();
             GpuCounter(const GpuCounter &);
             GpuCounter &operator = (const GpuCounter &);
-            GcStatus gcStatus = GC_INIT;
+            //StartCollect/StopCollect 可能分属回调线程与主循环线程，用stomic消除check-then-act竞态
+            std::atomic<GcStatus> gcStatus {GC_INIT};
             std::unique_ptr<std::vector<std::string>> gpuCounterData;
             std::unique_ptr<std::vector<std::string>> gpuCounterSaveReportData;
             std::mutex realtimeDataLock;

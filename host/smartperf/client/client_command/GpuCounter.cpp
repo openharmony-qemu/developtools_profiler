@@ -100,7 +100,7 @@ namespace OHOS {
                     LOGE("GpuCounter call gameService error, ret = %d", ret);
                 }
             } else {
-                LOGE("GpuCounter state error, type: %d, state: %d", type, gcStatus);
+                LOGE("GpuCounter state error, type: %d, state: %d", type, static_cast<int>(gcStatus.load()));
             }
         }
 
