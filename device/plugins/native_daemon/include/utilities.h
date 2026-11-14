@@ -230,7 +230,7 @@ const char PATH_SEPARATOR = '/';
 
 std::string PlatformPathConvert(const std::string &path);
 
-bool NeedAdaptHMBundlePath(std::string& filename, const std::string& processName);
+bool NeedAdaptHMBundlePath(std::string& filename, const std::string& processName, pid_t pid);
 
 // attribute
 #define PACKED __attribute__((packed))

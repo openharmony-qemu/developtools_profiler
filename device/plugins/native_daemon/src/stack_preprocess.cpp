@@ -614,7 +614,7 @@ bool StackPreprocess::HandleNoStackEvent(HookRecordPtr& hookRecord)
         BaseStackRawData* mmapRawData = rawData->stackContext;
         std::string filePath(reinterpret_cast<char *>(rawData->data));
         std::string processName = COMMON::GetBundleNameByPid(rawData->stackContext->pid);
-        NeedAdaptHMBundlePath(filePath, processName);
+        NeedAdaptHMBundlePath(filePath, processName, static_cast<pid_t>(rawData->stackContext->pid));
         std::lock_guard<std::mutex> guard(mtx_);
         runtime_instance->HandleMapInfo({reinterpret_cast<uint64_t>(mmapRawData->addr),
             mmapRawData->mallocSize, mmapRawData->mmapArgs.flags, mmapRawData->mmapArgs.offset}, filePath,
