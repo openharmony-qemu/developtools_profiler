@@ -900,45 +900,80 @@ HWTEST_F(UtilitiesTest, StringPrintfHandlesInvalidFormat, TestSize.Level0)
  */
 HWTEST_F(UtilitiesTest, NeedAdaptHMBundlePath, TestSize.Level0)
 {
-    const std::string baseDir = "/data/local/tmp/hm_bundle_test";
-    const std::string storageDir = baseDir + "/data/storage/el1/bundle";
-    const std::string adaptDir = baseDir + "/data/app/el1/bundle/public/testproc";
+    const std::string storageDir = "/data/storage/el1/bundle";
+    const std::string adaptDir = "/data/app/el1/bundle/public/testproc";
     const std::string processName = "testproc";
 
     // create directory structure and files
     system(("mkdir -p " + storageDir + " " + adaptDir).c_str());
-    // Branch 6: original file exists at storage path
+    // original file exists at storage path
     FILE* f1 = fopen((storageDir + "/exist.so").c_str(), "w");
     ASSERT_NE(f1, nullptr);
     fclose(f1);
-    // Branch 5: adapted file exists (original does not)
+    // adapted file exists (original does not)
     FILE* f2 = fopen((adaptDir + "/adapted.so").c_str(), "w");
     ASSERT_NE(f2, nullptr);
     fclose(f2);
+    // adapted file for /proc/pid/root prefix case (original does not exist)
+    FILE* f3 = fopen((adaptDir + "/procroot_adapted.so").c_str(), "w");
+    ASSERT_NE(f3, nullptr);
+    fclose(f3);
+    // file exists both at storage path and adapted path, for Case 2 where original exists via /proc root
+    FILE* f4 = fopen((storageDir + "/procroot_exist.so").c_str(), "w");
+    ASSERT_NE(f4, nullptr);
+    fclose(f4);
+    FILE* f5 = fopen((adaptDir + "/procroot_exist.so").c_str(), "w");
+    ASSERT_NE(f5, nullptr);
+    fclose(f5);
 
-    // Branch 7: filename doesn't contain the path → return false
+    pid_t testPid = getpid();
+    std::string procRootStorageDir = "/proc/" + std::to_string(testPid) + "/root" + storageDir;
+
+    // filename doesn't start with any known prefix → return false
     std::string filename = "/system/lib/libtest.so";
-    EXPECT_FALSE(NeedAdaptHMBundlePath(filename, processName));
+    EXPECT_FALSE(NeedAdaptHMBundlePath(filename, processName, 999999));
 
-    // Branch 4: filename contains path, original doesn't exist, adapted doesn't exist → return false
+    // Case 1: starts with /data/storage/el1/bundle, original doesn't exist, adapted doesn't exist → false
     filename = storageDir + "/nonexistent.so";
-    EXPECT_FALSE(NeedAdaptHMBundlePath(filename, processName));
+    EXPECT_FALSE(NeedAdaptHMBundlePath(filename, processName, 999999));
 
-    // Branch 5: filename contains path, original doesn't exist, adapted exists → return true, filename updated
+    // Case 1: starts with /data/storage/el1/bundle, original doesn't exist, adapted exists → true
     filename = storageDir + "/adapted.so";
-    EXPECT_TRUE(NeedAdaptHMBundlePath(filename, processName));
+    EXPECT_TRUE(NeedAdaptHMBundlePath(filename, processName, 999999));
     EXPECT_EQ(filename, adaptDir + "/adapted.so");
 
-    // Branch 6: filename contains path, original exists → return false, needCheck set to false
-    filename = storageDir + "/exist.so";
-    EXPECT_FALSE(NeedAdaptHMBundlePath(filename, processName));
+    // Case 2: starts with /proc/<pid>/root/data/storage/el1/bundle, original doesn't exist, adapted exists → true
+    filename = "/proc/999999/root/data/storage/el1/bundle/procroot_adapted.so";
+    EXPECT_TRUE(NeedAdaptHMBundlePath(filename, processName, 999999));
+    EXPECT_EQ(filename, adaptDir + "/procroot_adapted.so");
 
-    // Branch 1: needCheck is now false → return false immediately
+    // Case 2: starts with /proc/<pid>/root/data/storage/el1/bundle, original exists (via /proc root symlink),
+    //         adapted exists → should still adapt despite original being accessible
+    filename = procRootStorageDir + "/procroot_exist.so";
+    EXPECT_TRUE(NeedAdaptHMBundlePath(filename, processName, testPid));
+    EXPECT_EQ(filename, adaptDir + "/procroot_exist.so");
+
+    // Case 2: /proc path with mismatched pid → not matched, return false
+    filename = "/proc/888888/root/data/storage/el1/bundle/procroot_adapted.so";
+    EXPECT_FALSE(NeedAdaptHMBundlePath(filename, processName, 999999));
+
+    // Case 1: starts with /data/storage/el1/bundle, original exists → false, needCheck set to false
+    filename = storageDir + "/exist.so";
+    EXPECT_FALSE(NeedAdaptHMBundlePath(filename, processName, 999999));
+
+    // needCheck is now false → Case 1 returns false immediately
     filename = storageDir + "/nonexistent.so";
-    EXPECT_FALSE(NeedAdaptHMBundlePath(filename, processName));
+    EXPECT_FALSE(NeedAdaptHMBundlePath(filename, processName, 999999));
+
+    // needCheck is false, but Case 2 should still work
+    filename = "/proc/999999/root/data/storage/el1/bundle/procroot_adapted.so";
+    EXPECT_TRUE(NeedAdaptHMBundlePath(filename, processName, 999999));
+    EXPECT_EQ(filename, adaptDir + "/procroot_adapted.so");
 
     // cleanup
-    system(("rm -rf " + baseDir).c_str());
+    system(("rm -f " + storageDir + "/exist.so " + storageDir + "/procroot_exist.so " +
+            adaptDir + "/adapted.so " + adaptDir + "/procroot_adapted.so " +
+            adaptDir + "/procroot_exist.so").c_str());
 }
 } // namespace NativeDaemon
 } // namespace Developtools

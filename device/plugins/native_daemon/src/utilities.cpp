@@ -348,32 +348,52 @@ std::string PlatformPathConvert(const std::string &path)
 #endif
 }
 
-bool NeedAdaptHMBundlePath(std::string& filename, const std::string& processName)
+bool NeedAdaptHMBundlePath(std::string& filename, const std::string& processName, pid_t pid)
 {
     static bool needCheck = true;
-    if (!needCheck) {
-        return false;
-    }
-    const std::string path = "/data/storage/el1/bundle";
-    std::string newFileName = filename;
-    size_t pos = newFileName.find(path);
-    if (pos != std::string::npos) {
-        if (access(filename.c_str(), F_OK) != 0) {
-            const std::string newpath = "/data/app/el1/bundle/public/";
-            // /data/storage/el1/bundle/libs/arm64/libentry.so
-            newFileName.replace(pos, path.length(), newpath + processName);
-            if (access(newFileName.c_str(), F_OK) != 0) {
-                return false;
-            }
-            // /data/app/el1/bundle/public/<procname>/libs/arm64/libentry.so
-            filename = newFileName;
-            HLOGD("Fix hm bundle path to %s", filename.c_str());
-            return true;
-        } else {
-            needCheck = false;
+    const std::string storagePath = "/data/storage/el1/bundle";
+    const std::string newpath = "/data/app/el1/bundle/public/";
+
+    size_t prefixLen = 0;
+    bool isProcRoot = false;
+    if (StringStartsWith(filename, storagePath)) {
+        // Case 1: filename starts with /data/storage/el1/bundle
+        // /data/storage/el1/bundle/libs/arm64/libentry.so
+        if (!needCheck) {
+            return false;
+        }
+        prefixLen = storagePath.length();
+    } else {
+        // Case 2: filename starts with /proc/<pid>/root/data/storage/el1/bundle
+        // /proc/pid/root/data/storage/el1/bundle/libs/arm64/libentry.so
+        std::string procRootStorage = StringPrintf("/proc/%d/root", pid) + storagePath;
+        if (StringStartsWith(filename, procRootStorage)) {
+            prefixLen = procRootStorage.length();
+            isProcRoot = true;
         }
     }
-    return false;
+
+    if (prefixLen == 0) {
+        return false;
+    }
+
+    // Case 1: if the original file is directly accessible, no need to adapt
+    // Case 2: /proc/<pid>/root is a symlink to /, the file always exists via this path,
+    //         so skip the access check and always try the adapted path
+    if (!isProcRoot && access(filename.c_str(), F_OK) == 0) {
+        needCheck = false;
+        return false;
+    }
+
+    std::string newFileName = filename;
+    newFileName.replace(0, prefixLen, newpath + processName);
+    if (access(newFileName.c_str(), F_OK) != 0) {
+        return false;
+    }
+    // /data/app/el1/bundle/public/<procname>/libs/arm64/libentry.so
+    filename = newFileName;
+    HLOGD("Fix hm bundle path to %s", filename.c_str());
+    return true;
 }
 
 std::string ReadFileToString(const std::string &fileName)
