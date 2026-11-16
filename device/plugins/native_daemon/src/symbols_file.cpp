@@ -154,7 +154,7 @@ const std::string SymbolsFile::FindSymbolFile(
     auto pathSplit = StringSplit(symboleFilePath, "!");
     if (pathSplit.size() > 1) {
         HLOGV("base name is: %s ", pathSplit.back().c_str());
-        if (StringEndsWith(pathSplit[0], ".hap")) {
+        if (IsHapContainerFile(pathSplit[0])) {
             foundPath = pathSplit[0];
         }
     }
@@ -218,7 +218,7 @@ protected:
         std::string elfPath = FindSymbolFile(symbolsFileSearchPaths_, symbolFilePath);
         UNWIND_CHECK_TRUE(!elfPath.empty(), false, "elf found failed (belong to %s)", filePath_.c_str());
         if (elfFile_ == nullptr) {
-            if (StringEndsWith(elfPath, ".hap") && StringStartsWith(elfPath, "/proc")) {
+            if (IsHapContainerFile(elfPath) && StringStartsWith(elfPath, "/proc")) {
                 CompressHapElfFactory elfFactory(elfPath, map->prevMap);
                 elfFile_ = elfFactory.Create();
                 map->offset -= map->prevMap->offset;
@@ -241,7 +241,7 @@ protected:
 
         HLOGD("loaded elf %s", elfPath.c_str());
         // update path for so in hap
-        if (StringEndsWith(elfPath, ".hap")) {
+        if (IsHapContainerFile(elfPath)) {
             filePath_ = elfPath + "!" + elfFile_->GetElfName();
             HLOGD("update path for so in hap %s.", filePath_.c_str());
             map->name = filePath_;
@@ -395,7 +395,7 @@ private:
         const auto startTime = steady_clock::now();
 #endif
         if (elfFile_ == nullptr) {
-            if (StringEndsWith(elfPath, ".hap") && StringStartsWith(elfPath, "/proc") && map != nullptr) {
+            if (IsHapContainerFile(elfPath) && StringStartsWith(elfPath, "/proc") && map != nullptr) {
                 CompressHapElfFactory elfFactory(elfPath, map->prevMap);
                 elfFile_ = elfFactory.Create();
                 map->offset -= map->prevMap->offset;
@@ -771,7 +771,7 @@ public:
         }
         hapExtracted_ = true;
         HLOGD("the symbol file is %s.", filePath_.c_str());
-        if (StringEndsWith(filePath_, ".hap") && map_ != nullptr && map_->IsMapExec()) {
+        if (IsHapContainerFile(filePath_) && map_ != nullptr && map_->IsMapExec()) {
             HLOGD("map is exec not abc file , the symbol file is:%s", map_->name.c_str());
             return false;
         }
