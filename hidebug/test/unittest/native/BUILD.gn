@@ -26,6 +26,7 @@ ohos_unittest("hidebug_test") {
     "hidebug_profiler_callback_test.cpp",
     "hidebug_test.cpp",
     "hidebug_util_test.cpp",
+    "napi_hidebug_profiler_test.cpp",
   ]
   defines = [ "is_ohos=${is_ohos}" ]
   deps = [

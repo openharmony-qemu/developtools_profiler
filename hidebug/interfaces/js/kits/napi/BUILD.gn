@@ -26,14 +26,16 @@ ohos_shared_library("hidebug") {
   sources = [
     "napi_hidebug.cpp",
     "napi_hidebug_dump.cpp",
-    "napi_hidebug_vm.cpp",
     "napi_hidebug_init.cpp",
+    "napi_hidebug_profiler.cpp",
+    "napi_hidebug_vm.cpp",
     "util/napi_util.cpp",
   ]
 
   deps = [ "$hidebug_path/frameworks/native:hidebug_native" ]
 
   external_deps = [
+    "ability_base:configuration",
     "ability_runtime:app_context",
     "bundle_framework:appexecfwk_core_headers",
     "c_utils:utils",
@@ -48,7 +50,6 @@ ohos_shared_library("hidebug") {
     "napi:ace_napi",
     "node:node_header_notice",
     "samgr:samgr_proxy",
-    "ability_base:configuration",
   ]
 
   defines = []
@@ -59,9 +60,7 @@ ohos_shared_library("hidebug") {
 
   if (hidebug_api_metrics_enable) {
     defines += [ "ENABLE_API_METRICS" ]
-    external_deps += [
-      "api_metrics:histogrammanager"
-    ]
+    external_deps += [ "api_metrics:histogrammanager" ]
   }
 
   relative_install_dir = "module"

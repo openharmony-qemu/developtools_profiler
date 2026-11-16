@@ -26,11 +26,20 @@ namespace HiviewDFX {
 namespace {
 constexpr int32_t MAIN_THREAD = 1;
 constexpr int32_t ALL_THREADS = 2;
+constexpr int32_t RES_TYPE_FD = 0;
+constexpr int32_t RES_TYPE_THREAD = 1;
+constexpr int32_t RES_TYPE_NATIVE = 2;
+constexpr int32_t RES_TYPE_GPU = 3;
+constexpr int32_t RES_TYPE_GLOBAL_HANDLE = 4;
+constexpr int32_t RES_TYPE_DMA = 5;
+constexpr int32_t RES_TYPE_ASHMEM = 6;
+constexpr int32_t RES_TYPE_COMPOSITE_HEAP = 7;
 constexpr uint32_t TRIM_LEVEL_1 = 0;
 constexpr uint32_t TRIM_LEVEL_2 = 1;
 const std::string TRACE_FLAG_CLASS_NAME = "TraceFlag";
 const std::string JS_RAW_HEAP_TRIM_LEVEL_NAME = "JsRawHeapTrimLevel";
 const std::string TAGS_CLASS_NAME = "tags";
+const std::string PROFILER_RESOURCE_TYPE_NAME = "ProfilerResourceType";
 
 napi_value ClassConstructor(napi_env env, napi_callback_info info)
 {
@@ -86,6 +95,19 @@ void InitJsRawHeapTrimLevelVector(napi_env env,
     jsRawHeapTrimLevelVector.emplace_back("TRIM_LEVEL_2", CreateUint32(env, TRIM_LEVEL_2));
 }
 
+void InitProfilerResourceTypeVector(napi_env env,
+    std::vector<std::pair<const char*, napi_value>>& profilerResourceTypeVector)
+{
+    profilerResourceTypeVector.emplace_back("FD", CreateInt32(env, RES_TYPE_FD));
+    profilerResourceTypeVector.emplace_back("THREAD", CreateInt32(env, RES_TYPE_THREAD));
+    profilerResourceTypeVector.emplace_back("NATIVE", CreateInt32(env, RES_TYPE_NATIVE));
+    profilerResourceTypeVector.emplace_back("GPU", CreateInt32(env, RES_TYPE_GPU));
+    profilerResourceTypeVector.emplace_back("GLOBAL_HANDLE", CreateInt32(env, RES_TYPE_GLOBAL_HANDLE));
+    profilerResourceTypeVector.emplace_back("DMA", CreateInt32(env, RES_TYPE_DMA));
+    profilerResourceTypeVector.emplace_back("ASHMEM", CreateInt32(env, RES_TYPE_ASHMEM));
+    profilerResourceTypeVector.emplace_back("COMPOSITE_HEAP", CreateInt32(env, RES_TYPE_COMPOSITE_HEAP));
+}
+
 void InitTagsVector(napi_env env, std::vector<std::pair<const char*, napi_value>>& tagsVector)
 {
     tagsVector.emplace_back("ABILITY_MANAGER", CreateBigintUint64(env, HITRACE_TAG_ABILITY_MANAGER));
@@ -132,6 +154,8 @@ void InitConstClassByName(napi_env env, napi_value exports, const std::string& n
         InitTagsVector(env, propertyVector);
     } else if (name == JS_RAW_HEAP_TRIM_LEVEL_NAME) {
         InitJsRawHeapTrimLevelVector(env, propertyVector);
+    } else if (name == PROFILER_RESOURCE_TYPE_NAME) {
+        InitProfilerResourceTypeVector(env, propertyVector);
     } else {
         return;
     }
@@ -154,6 +178,7 @@ napi_value InitNapiClass(napi_env env, napi_value exports)
     InitConstClassByName(env, exports, TRACE_FLAG_CLASS_NAME);
     InitConstClassByName(env, exports, TAGS_CLASS_NAME);
     InitConstClassByName(env, exports, JS_RAW_HEAP_TRIM_LEVEL_NAME);
+    InitConstClassByName(env, exports, PROFILER_RESOURCE_TYPE_NAME);
     return exports;
 }
 

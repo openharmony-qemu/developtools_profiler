@@ -30,6 +30,7 @@
 #include "iservice_registry.h"
 #include "napi_hidebug_dump.h"
 #include "napi_hidebug_init.h"
+#include "napi_hidebug_profiler.h"
 #include "napi/native_api.h"
 #include "napi/native_node_api.h"
 #include "native_engine/native_engine.h"
@@ -1283,9 +1284,17 @@ napi_value GetAppRunningUniqueId(napi_env env, napi_callback_info info)
     return result;
 }
 
-napi_value DeclareHiDebugInterface(napi_env env, napi_value exports)
+void RegisterProfilerFunctions(napi_env env, napi_value exports)
 {
-    ApiRecordReporter::InitProcessor();
+    napi_property_descriptor desc[] = {
+        DECLARE_NAPI_FUNCTION("startProfiler", StartProfiler),
+        DECLARE_NAPI_FUNCTION("stopProfiler", StopProfiler),
+    };
+    NAPI_CALL_RETURN_VOID(env, napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc));
+}
+
+void RegisterCoreFunctions(napi_env env, napi_value exports)
+{
     napi_property_descriptor desc[] = {
         DECLARE_NAPI_FUNCTION("startProfiling", StartProfiling),
         DECLARE_NAPI_FUNCTION("stopProfiling", StopProfiling),
@@ -1332,7 +1341,14 @@ napi_value DeclareHiDebugInterface(napi_env env, napi_value exports)
         DECLARE_NAPI_FUNCTION("getAppRunningUniqueId", GetAppRunningUniqueId),
         DECLARE_NAPI_FUNCTION("requestTrace", RequestTrace),
     };
-    NAPI_CALL(env, napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc));
+    NAPI_CALL_RETURN_VOID(env, napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc));
+}
+
+napi_value DeclareHiDebugInterface(napi_env env, napi_value exports)
+{
+    ApiRecordReporter::InitProcessor();
+    RegisterCoreFunctions(env, exports);
+    RegisterProfilerFunctions(env, exports);
     InitNapiClass(env, exports);
     return exports;
 }
