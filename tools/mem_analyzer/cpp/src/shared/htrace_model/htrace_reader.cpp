@@ -18,7 +18,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <cstring>
 #include <fstream>
 #include <map>
 #include <stdexcept>
@@ -39,6 +38,7 @@ constexpr size_t OFFSET_BOOTTIME_NS = 60;
 constexpr size_t OFFSET_REALTIME_NS = 68;
 constexpr size_t OFFSET_DURATION_NS = 244;
 constexpr size_t LEN_PREFIX_SIZE = 4;
+constexpr int BITS_PER_BYTE = 8;
 constexpr int VARINT_MAX_SHIFT = 64;
 constexpr int VARINT_BITS_PER_GROUP = 7;
 constexpr int PROTO_FIELD_NUM_SHIFT = 3;
@@ -66,18 +66,22 @@ struct HtraceHeaderInfo {
 };
 
 // ---------------------------------------------------------------------------
-// 小端整数读取（避免未对齐/别名问题）
+// 小端整数读取（逐字节拼装，避免未对齐/别名问题，且不依赖主机端序）
 // ---------------------------------------------------------------------------
 uint32_t ReadU32(const uint8_t* p)
 {
-    uint32_t v;
-    std::memcpy(&v, p, sizeof(v));
+    uint32_t v = 0;
+    for (size_t i = 0; i < sizeof(v); i++) {
+        v |= static_cast<uint32_t>(p[i]) << (i * BITS_PER_BYTE);
+    }
     return v;
 }
 uint64_t ReadU64(const uint8_t* p)
 {
-    uint64_t v;
-    std::memcpy(&v, p, sizeof(v));
+    uint64_t v = 0;
+    for (size_t i = 0; i < sizeof(v); i++) {
+        v |= static_cast<uint64_t>(p[i]) << (i * BITS_PER_BYTE);
+    }
     return v;
 }
 

@@ -19,6 +19,7 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <iomanip>
 #include <filesystem>
 #include <sstream>
 #include <map>
@@ -74,7 +75,7 @@ constexpr int STABLE_SAMPLE_THRESHOLD = 2;
 constexpr int PS_FIELD_COUNT = 7;
 constexpr int SESSION_READY_WAIT_ITERS = 120;
 constexpr int FRESH_RESTART_EXIT_WAIT_ITERS = 20;
-constexpr int HEX_BUF_SIZE = 32;
+constexpr int MB_DECIMALS = 2;
 constexpr int DEFAULT_CAPTURE_DURATION_S = 120;
 
 // Ctrl+C (SIGINT) flag: the signal handler only sets this flag; the capture
@@ -1952,12 +1953,9 @@ bool CaptureStartFailed(const std::shared_ptr<CaptureState>& state)
 void PrintMetricsLine(const ProcessMetrics& metrics)
 {
     auto fmtMb = [](long long kb) -> std::string {
-        char buf[HEX_BUF_SIZE];
-        int ret = snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(kb) / 1024.0);
-        if (ret < 0) {
-            buf[0] = '\0';
-        }
-        return buf;
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(MB_DECIMALS) << (static_cast<double>(kb) / BYTES_PER_KB);
+        return oss.str();
     };
     // Two lines, indented under the "Remaining ...s" line: the core
     // categories, then the secondary ones plus fd count, so a single

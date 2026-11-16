@@ -16,8 +16,8 @@
 #include "htrace/htrace_category.h"
 #include "formatter/json/json_writer.h"
 #include "formatter/json/output_meta.h"
+#include "utils/string_utils.h"
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <iomanip>
 #include <sstream>
@@ -25,10 +25,6 @@
 namespace mem_analyzer {
 
 constexpr int DURATION_PRECISION = 3;
-
-namespace {
-constexpr int HEX_BUF_SIZE = 32;
-}
 
 json HtraceBuildMeta(const std::string& filePath, const RunContext& ctx)
 {
@@ -93,10 +89,7 @@ void HtraceWriteCallstackFrame(JsonStreamWriter& writer, const CompressedStackFr
 
     std::string libOffset;
     if (!frame.vaddrNull) {
-        char buf[HEX_BUF_SIZE];
-        int ret = snprintf(buf, sizeof(buf), "0x%llx", static_cast<unsigned long long>(frame.vaddr));
-        if (ret < 0) { buf[0] = '\0'; }
-        libOffset = buf;
+        libOffset = FormatHexAddr(frame.vaddr);
     }
     writer.WriteKeyValue("libOffset", libOffset);
 

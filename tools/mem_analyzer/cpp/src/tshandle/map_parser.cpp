@@ -15,7 +15,6 @@
 #include "tshandle/map_parser.h"
 #include "utils/file_utils.h"
 #include "utils/logger.h"
-#include <cstring>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -28,6 +27,7 @@ constexpr int PROTO_FIXED64_BYTES = 8;
 constexpr int PROTO_DATA_TYPE_OFFSET = 2;
 constexpr int COMMENT_PREFIX_LEN = 2;
 constexpr int VARINT_BITS_PER_GROUP = 7;
+constexpr int BITS_PER_BYTE = 8;
 constexpr int VARINT_MAX_SHIFT = 64;
 constexpr int PROTO_FIELD_NUM_SHIFT = 3;
 constexpr int PROTO_WIRE_TYPE_LEN_DELIMITED = 2;
@@ -119,7 +119,9 @@ static ProtoEntryFields ParseEntryFields(const uint8_t* data, size_t entryEnd, s
                 break;
             }
             uint64_t val = 0;
-            std::memcpy(&val, data + offset, PROTO_FIXED64_BYTES);
+            for (int i = 0; i < PROTO_FIXED64_BYTES; i++) {
+                val |= static_cast<uint64_t>(data[offset + i]) << (i * BITS_PER_BYTE);
+            }
             f.handleAddress = val;
             f.hasHandle = true;
             offset += PROTO_FIXED64_BYTES;
