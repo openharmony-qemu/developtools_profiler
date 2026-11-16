@@ -56,6 +56,7 @@ extern std::vector<std::pair<uint64_t, uint64_t>> g_targetLibRange;
 extern std::vector<std::pair<uint64_t, uint64_t>> g_filterStaLibRange;
 extern std::recursive_timed_mutex g_FilterMapMutex;
 extern std::shared_ptr<HookSocketClient> g_hookClient;
+extern std::atomic<int> g_hookClientUseCount;
 extern std::atomic<int> g_sharedMemCount;
 
 pid_t GetCurThreadId();

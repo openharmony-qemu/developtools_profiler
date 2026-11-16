@@ -27,54 +27,56 @@
 constexpr int UPDATE_THREAD_NAME = 1000;
 
 HookClientHolder::HookClientHolder(std::shared_ptr<HookSocketClient>& sharedClient)
-    : holder_(sharedClient)
+    : client_(nullptr)
 {
+    g_hookClientUseCount.fetch_add(1, std::memory_order_acquire);
+    client_ = sharedClient.get();
+}
+
+HookClientHolder::~HookClientHolder()
+{
+    g_hookClientUseCount.fetch_sub(1, std::memory_order_release);
 }
 
 HookSocketClient* HookClientHolder::Get()
 {
-    std::shared_ptr<HookSocketClient> client = holder_.lock();
-    return client ? client.get() : nullptr;
+    return client_;
 }
 
 bool HookClientHolder::IsValid() const
 {
-    return holder_.lock() != nullptr;
+    return client_ != nullptr;
 }
 
 bool HookClientHolder::SendStackWithPayload(const void* data, size_t size, const void* payload,
     size_t payloadSize, int smbIndex)
 {
-    std::shared_ptr<HookSocketClient> client = holder_.lock();
-    if (client == nullptr) {
+    if (client_ == nullptr) {
         return false;
     }
-    return client->SendStackWithPayload(data, size, payload, payloadSize, smbIndex);
+    return client_->SendStackWithPayload(data, size, payload, payloadSize, smbIndex);
 }
 
 bool HookClientHolder::SendStackWithExtraData(const void* data, size_t size, const void* payload,
     size_t payloadSize, ExtraDataInfo& extraDataInfo, int smbIndex)
 {
-    std::shared_ptr<HookSocketClient> client = holder_.lock();
-    if (client == nullptr) {
+    if (client_ == nullptr) {
         return false;
     }
-    return client->SendStackWithExtraData(data, size, payload, payloadSize, extraDataInfo, smbIndex);
+    return client_->SendStackWithExtraData(data, size, payload, payloadSize, extraDataInfo, smbIndex);
 }
 
 bool HookClientHolder::SendRawData(const void* data, size_t size, int smbIndex)
 {
-    std::shared_ptr<HookSocketClient> client = holder_.lock();
-    if (client == nullptr) {
+    if (client_ == nullptr) {
         return false;
     }
-    return client->SendRawData(data, size, smbIndex);
+    return client_->SendRawData(data, size, smbIndex);
 }
 
 bool HookClientHolder::UpdateThreadName()
 {
-    std::shared_ptr<HookSocketClient> client = holder_.lock();
-    if (client == nullptr) {
+    if (client_ == nullptr) {
         return false;
     }
 
@@ -89,9 +91,9 @@ bool HookClientHolder::UpdateThreadName()
             PROFILER_LOG_ERROR(LOG_CORE, "prctl tnameData.name error");
             return false;
         }
-        ret = client->SendStackWithPayload(&tnameData,
-                                           sizeof(BaseStackRawData) + strlen(tnameData.name) + 1,
-                                           nullptr, 0);
+        ret = client_->SendStackWithPayload(&tnameData,
+                                            sizeof(BaseStackRawData) + strlen(tnameData.name) + 1,
+                                            nullptr, 0);
         if (!ret) {
             return ret;
         }
@@ -104,8 +106,7 @@ bool HookClientHolder::UpdateThreadName()
 void HookClientHolder::SendMmapFileRawData(int prot, int flags, off_t offset, const char* filePath,
                                            const StackRawData& rawdata)
 {
-    std::shared_ptr<HookSocketClient> client = holder_.lock();
-    if (client == nullptr) {
+    if (client_ == nullptr) {
         return;
     }
     NameData curRawdata = {{{{0}}}};
@@ -137,5 +138,5 @@ void HookClientHolder::SendMmapFileRawData(int prot, int flags, off_t offset, co
     if (static_cast<uint32_t>(flags) & MAP_FIXED) {
         curRawdata.mmapArgs.flags |= MAP_FIXED;
     }
-    client->SendStackWithPayload(&curRawdata, sizeof(BaseStackRawData) + len, nullptr, 0);
+    client_->SendStackWithPayload(&curRawdata, sizeof(BaseStackRawData) + len, nullptr, 0);
 }

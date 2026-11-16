@@ -28,6 +28,7 @@ class HookSocketClient;
 class HookClientHolder {
 public:
     explicit HookClientHolder(std::shared_ptr<HookSocketClient>& sharedClient);
+    ~HookClientHolder();
     HookSocketClient* Get();
     bool IsValid() const;
     bool SendStackWithPayload(const void* data, size_t size, const void* payload,
@@ -39,7 +40,7 @@ public:
     void SendMmapFileRawData(int prot, int flags, off_t offset, const char* filePath, const StackRawData& rawdata);
 
 private:
-    std::weak_ptr<HookSocketClient> holder_;
+    HookSocketClient* client_;
 };
 
 #endif  // HOOK_CLIENT_HOLDER_H
