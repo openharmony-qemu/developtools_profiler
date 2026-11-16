@@ -125,15 +125,24 @@ void Capture::TriggerGetCatchSocket()
     }).detach();
 }
 
-bool Capture::TakeScreenCap(const std::string &savePath) const
+namespace {
+Rosen::DisplayId GetScreenDisplayId()
 {
     Rosen::DisplayManager &displayMgr = Rosen::DisplayManager::GetInstance();
-    std::shared_ptr<Media::PixelMap> pixelMap = displayMgr.GetScreenshot(displayMgr.GetDefaultDisplayId());
-    static constexpr int bitmapDepth = 8;
-    if (pixelMap == nullptr) {
-        LOGE("Failed to get display pixelMap");
-        return false;
+    Rosen::DisplayId displayId = displayMgr.GetDefaultDisplayId();
+    if (SPUtils::FindTypeOfCarSystem()) {
+        std::string displayIdStr = SPUtils::GetDisplayId();
+        if (!displayIdStr.empty()) {
+            displayId = static_cast<Rosen::DisplayId>(
+                SPUtilesTye::StringToSometype<unsigned long>(displayIdStr));
+        }
     }
+    return displayId;
+}
+
+bool WritePixelMapToPng(const std::shared_ptr<Media::PixelMap> &pixelMap, const std::string &savePath)
+{
+    static constexpr int bitmapDepth = 8;
     auto width = static_cast<uint32_t>(pixelMap->GetWidth());
     auto height = static_cast<uint32_t>(pixelMap->GetHeight());
     auto data = pixelMap->GetPixels();
@@ -172,6 +181,19 @@ bool Capture::TakeScreenCap(const std::string &savePath) const
     png_destroy_write_struct(&pngStruct, &pngInfo);
     (void)fclose(fp);
     return true;
+}
+}
+
+bool Capture::TakeScreenCap(const std::string &savePath) const
+{
+    Rosen::DisplayId displayId = GetScreenDisplayId();
+    Rosen::DisplayManager &displayMgr = Rosen::DisplayManager::GetInstance();
+    std::shared_ptr<Media::PixelMap> pixelMap = displayMgr.GetScreenshot(displayId);
+    if (pixelMap == nullptr) {
+        LOGE("Failed to get display pixelMap");
+        return false;
+    }
+    return WritePixelMapToPng(pixelMap, savePath);
 }
 void Capture::SetCollectionNum()
 {

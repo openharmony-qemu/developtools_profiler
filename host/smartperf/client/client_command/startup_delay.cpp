@@ -245,6 +245,12 @@ std::vector<std::vector<std::string>> StartUpDelay::GetAppProcInfor(const std::s
         if (eachRowOfProceInfor.size() <= mainProcessPose) {
             continue;
         }
+        if (SPUtils::FindTypeOfCarSystem()) {
+            std::string userId = SPUtils::GetMultiUserId(eachRowOfProceInfor[0]);
+            if (userId != SPUtils::GetUserId()) {
+                continue;
+            }
+        }
         for (const auto& procName : eachRowOfProceInfor) {
             if (procName == curPkgName) {
                 mainProcessId_ = eachRowOfProceInfor[mainProcessPose];

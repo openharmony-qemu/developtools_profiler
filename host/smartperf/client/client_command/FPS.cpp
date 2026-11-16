@@ -660,22 +660,102 @@ std::string FPS::FindFpsRefreshrate()
 
 std::string FPS::GetHardenRefreshrate(std::string &screenInfo) const
 {
-    if (screenInfo.empty()) {
+    if (screenInfo.empty() || screenInfo.find("Not a directory") != std::string::npos) {
         SPUtils::LoadCmd(HIDUMPER_CMD_MAP.at(HidumperCmd::DUMPER_SCREEN), screenInfo);
     }
-    std::string value = "";
-    std::string refreshrate = "refreshrate=";
-    size_t activeModePos = screenInfo.find("activeMode:");
-    if (activeModePos != std::string::npos) {
-        size_t refreshRatePos = screenInfo.find(refreshrate, activeModePos);
-        if (refreshRatePos != std::string::npos) {
-            size_t endPos = screenInfo.find(" ", refreshRatePos);
-            if (endPos != std::string::npos) {
-                value = screenInfo.substr(refreshRatePos + refreshrate.length(),
-                endPos - refreshRatePos - refreshrate.length());
-            }
+    size_t activeModePos = std::string::npos;
+    if (SPUtils::FindTypeOfCarSystem()) {
+        activeModePos = FindCarActiveModePos(screenInfo);
+        if (activeModePos == std::string::npos) {
+            std::string displayId = SPUtils::GetDisplayId();
+            LOGW("FPS::GetHardenRefreshrate cat system displayId = %s not matched", displayId.c_str());
         }
+    } else {
+        activeModePos = screenInfo.find("activeMode:");
     }
+    return ExtractRefreshrate(screenInfo, activeModePos);
+}
+
+size_t FPS::FindCarActiveModePos(const std::string &screenInfo) const
+{
+    std::string displayId = SPUtils::GetDisplayId();
+    const std::string screenTag = "screen[";
+    size_t searchPos = 0;
+    while (searchPos < screenInfo.size()) {
+        size_t screenPos = screenInfo.find(screenTag, searchPos);
+        if (screenPos == std::string::npos) {
+            break;
+        }
+        size_t bracketEnd = screenInfo.find("]", screenPos);
+        if (bracketEnd == std::string::npos) {
+            break;
+        }
+        if (MatchScreenId(screenInfo, bracketEnd, displayId)) {
+            return LocateActiveMode(screenInfo, bracketEnd);
+        }
+        size_t nextSearchPos = bracketEnd + 1;
+        if (nextSearchPos <= searchPos) {
+            break;
+        }
+        searchPos = nextSearchPos;
+    }
+    return std::string::npos;
+}
+
+bool FPS::MatchScreenId(const std::string &screenInfo, size_t bracketEnd, const std::string &displayId) const
+{
+    const std::string idKey = "id=";
+    size_t idPos = screenInfo.find(idKey, bracketEnd);
+    if (idPos == std::string::npos) {
+        return false;
+    }
+    size_t lineEnd = screenInfo.find("\n", bracketEnd);
+    if (lineEnd != std::string::npos && idPos >= lineEnd) {
+        return false;
+    }
+    size_t idValueStart = idPos + idKey.length();
+    size_t idValueEnd = screenInfo.find(",", idValueStart);
+    if (idValueEnd == std::string::npos) {
+        return false;
+    }
+    if (lineEnd != std::string::npos && idValueEnd >= lineEnd) {
+        return false;
+    }
+    std::string idValue = screenInfo.substr(idValueStart, idValueEnd - idValueStart);
+    return idValue == displayId;
+}
+
+size_t FPS::LocateActiveMode(const std::string &screenInfo, size_t bracketEnd) const
+{
+    const std::string screenTag = "screen[";
+    size_t activeModePos = screenInfo.find("activeMode:", bracketEnd);
+    if (activeModePos == std::string::npos) {
+        return std::string::npos;
+    }
+    size_t nextScreenPos = screenInfo.find(screenTag, bracketEnd);
+    if (nextScreenPos != std::string::npos && nextScreenPos < activeModePos) {
+        return std::string::npos;
+    }
+    return activeModePos;
+}
+
+std::string FPS::ExtractRefreshrate(const std::string &screenInfo, size_t activeModePos) const
+{
+    std::string value = "";
+    if (activeModePos == std::string::npos) {
+        return value;
+    }
+    const std::string refreshRate = "refreshrate=";
+    size_t refreshRatePos = screenInfo.find(refreshRate, activeModePos);
+    if (refreshRatePos == std::string::npos) {
+        return value;
+    }
+    size_t endPos = screenInfo.find(" ", refreshRatePos);
+    if (endPos == std::string::npos) {
+        return value;
+    }
+    value = screenInfo.substr(refreshRatePos + refreshRate.length(),
+        endPos - refreshRatePos - refreshRate.length());
     return value;
 }
 

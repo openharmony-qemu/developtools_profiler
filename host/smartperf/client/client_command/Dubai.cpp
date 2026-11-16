@@ -40,10 +40,10 @@ void Dubai::DumpDubaiFinish()
 void Dubai::MoveDubaiDb()
 {
     std::string result;
-    const std::string dubaiXpower = "/data/service/el2/100/xpower/dubai.db";
-    const std::string Database = "/data/app/el2/100/database/";
+    const std::string dubaiXpower = "/data/service/el2/" + SPUtils::GetUserId() + "/xpower/dubai.db";
+    const std::string database = "/data/app/el2/" + SPUtils::GetUserId() + "/database/";
     const std::string PkgEntry = "/entry/rdb";
-    const std::string dubaiDbPath = Database + dubaiPkgName + PkgEntry + "/dubai.db";
+    const std::string dubaiDbPath = database + dubaiPkgName + PkgEntry + "/dubai.db";
     LOGD("cpDubai: (%s) to (%s)",
         dubaiXpower.c_str(), dubaiDbPath.c_str());
     if (!IsFileAccessible(dubaiXpower)) {

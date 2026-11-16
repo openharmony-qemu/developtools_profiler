@@ -126,6 +126,7 @@ ohos_executable("SP_daemon") {
     "init:libbegetutil",
     "ipc:ipc_core",
     "libpng:libpng",
+    "os_account:os_account_innerkits",
     "samgr:samgr_proxy",
     "window_manager:libdm",
     "window_manager:libwm",

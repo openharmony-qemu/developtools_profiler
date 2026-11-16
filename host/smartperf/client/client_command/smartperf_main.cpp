@@ -246,6 +246,14 @@ int main(int argc, char *argv[])
     for (int i = 0; i < argc; i++) {
         vec.push_back(argv[i]);
     }
+    const size_t userIdArgCount = 2;
+    for (size_t i = 1; i < vec.size(); i++) {
+        if (vec[i] == "-u" && i + 1 < vec.size()) {
+            OHOS::SmartPerf::SPUtils::SetUserId(vec[i + 1]);
+            vec.erase(vec.begin() + i, vec.begin() + i + userIdArgCount);
+            break;
+        }
+    }
     if (!g_checkCmdParam(vec, errorInfo)) {
         std::cout << "SP_daemon:" << errorInfo << std::endl <<
              "Usage: SP_daemon [options] [arguments]" << std::endl << std::endl <<

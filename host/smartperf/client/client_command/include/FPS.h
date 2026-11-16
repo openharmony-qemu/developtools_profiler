@@ -93,6 +93,11 @@ public:
     void SetRkFlag();
     std::string FindFpsRefreshrate();
     std::string GetHardenRefreshrate(std::string &screenInfo) const;
+    size_t FindCarActiveModePos(const std::string &screenInfo) const;
+    bool MatchScreenId(const std::string &screenInfo, size_t bracketEnd,
+                    const std::string &displayId) const;
+    size_t LocateActiveMode(const std::string &screenInfo, size_t bracketEnd) const;
+    std::string ExtractRefreshrate(const std::string &screenInfo, size_t activeModePos) const;
     void CalcDrawFrame(std::vector<long long> &flushTimeStamps);
     void ColleCurFrame(long long &flushTime);
     void CalcJitters(std::vector<long long> &currDumpTimeStamps);

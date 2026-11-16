@@ -48,6 +48,8 @@
 #include "parameters.h"
 #include "hitrace_converter.h"
 #include <memory>
+#include "ipc_skeleton.h"
+#include "os_account_manager.h"
 
 #ifdef ARKTEST_ENABLE
 #include "test_server_client.h"
@@ -71,6 +73,7 @@ const std::string SMART_PERF_VERSION = "1.1.0";
 const std::string LOWERCASE_H(1, static_cast<char>(104));
 const std::string LOWERCASE_W(1, static_cast<char>(119));
 const std::string PRODUCT_NAME = LOWERCASE_H + LOWERCASE_W;
+static std::string g_userIdOs = "100";
 bool SPUtils::FileAccess(const std::string &fileName)
 {
     return (access(fileName.c_str(), F_OK) == 0);
@@ -921,7 +924,13 @@ bool SPUtils::IsForeGround(const std::string &pkg)
     bool isFoundAppName = false;
     bool isForeground = false;
     std::string result;
-    if (!SafeLoadExec({"hidumper", "-s", "AbilityManagerService", "-a", "-l"}, result)) {
+    std::vector<std::string> cmd = {};
+    if (FindTypeOfCarSystem()) {
+        cmd = {"aa", "dump", "-l", "-u", g_userIdOs};
+    } else {
+        cmd = {"hidumper", "-s", "AbilityManagerService", "-a", "-l"};
+    }
+    if (!SafeLoadExec(cmd, result)) {
         return false;
     }
 
@@ -1344,6 +1353,55 @@ bool SPUtils::ConvertTraceByTime(const std::string& inputPath, const std::string
     }
 
     return true;
+}
+
+std::string SPUtils::GetUserId()
+{
+    return g_userIdOs;
+}
+
+void SPUtils::SetUserId(const std::string &userId)
+{
+    if (userId.empty() || !std::all_of(userId.begin(), userId.end(), ::isdigit)) {
+        return;
+    }
+    g_userIdOs = userId;
+}
+
+std::string SPUtils::AppendUserId(const std::string &cmd)
+{
+    return cmd + " -u " + g_userIdOs;
+}
+
+std::string SPUtils::GetMultiUserId(std::string &uid)
+{
+    int32_t uidInt = SPUtilesTye::StringToSometype<int32_t>(uid);
+    int32_t localId = 0;
+    auto ret = OHOS::AccountSA::OsAccountManager::GetOsAccountLocalIdFromUid(uidInt, localId);
+    if (ret != 0) {
+        return "";
+    }
+    return std::to_string(localId);
+}
+
+std::string SPUtils::GetDisplayId()
+{
+    int32_t localId = SPUtilesTye::StringToSometype<int32_t>(g_userIdOs);
+    uint64_t displayId = 0;
+    auto ret = OHOS::AccountSA::OsAccountManager::GetForegroundOsAccountDisplayId(localId, displayId);
+    if (ret != 0) {
+        return "";
+    }
+    return std::to_string(displayId);
+}
+
+bool SPUtils::FindTypeOfCarSystem()
+{
+    const char *versionType = "const.product.devicetype";
+    if (OHOS::system::GetParameter(versionType, "Unknown") == "car") {
+        return true;
+    }
+    return false;
 }
 }
 }
