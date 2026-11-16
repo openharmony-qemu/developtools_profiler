@@ -686,7 +686,7 @@ mem-analyzer profiler -c snapshot -o com.example.app
 受限于权限管理，在macOS上运行，需授权运行mem-analyzer，或者自行编译运行。
 
 ### 方式1：移除隔离属性
-1. 下载发布的[mem-analyzer二进制文件](https://gitcode.com/openharmony/developtools_profiler/tree/master/tools/mem_analyzer/releases)
+1. 下载发布的[mem-analyzer二进制文件](https://gitcode.com/openharmony/developtools_profiler/releases)
 2. 解压二进制文件到任意目录，例如 `~/Documents/mem-analyzer/`
 3. 打开“终端”，切换到解压目录，移除隔离属性
 ```bash 

@@ -56,6 +56,8 @@ void ParseAlgorithmConfig(const json& root, HtraceAlgorithmConfig& algo)
         if (a.contains("orphan_rel_cap") && a["orphan_rel_cap"].is_number_integer()) {
             algo.orphanRelCap = a["orphan_rel_cap"].get<long long>();
         }
+    } else {
+        algo = HtraceAlgorithmConfig();
     }
 }
 
@@ -177,7 +179,7 @@ bool HtraceConfigMgr::Load(const std::string& path, std::string& err)
     try {
         root = json::parse(content);
     } catch (const json::parse_error& e) {
-        err = std::string("JSON parse error: ") + e.what();
+        err = std::string("JSON parse htrace config error: ") + e.what();
         return false;
     }
 

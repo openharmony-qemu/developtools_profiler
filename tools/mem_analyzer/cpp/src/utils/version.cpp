@@ -16,6 +16,6 @@
 namespace mem_analyzer {
 std::string GetVersion()
 {
-    return "0.7.0";
+    return "0.7.5";
 }
 }

@@ -93,20 +93,19 @@ public:
                          "included in the parse output.");
         }
 
-        bool allOk = true;
-        for (auto& f : opt_.files) {
-            auto* module = ModuleRegistry::FindByExtension("htrace");
-            if (!module) {
-                log::Loge("Error: No parser found for htrace files");
-                allOk = false;
-                continue;
-            }
-            if (!ProcessFile(f, *module, ctx)) {
-                allOk = false;
-            }
+        if (opt_.files.empty()) {
+            log::Loge("Error: trace requires a htrace file.");
+            return 1;
+        }
+        int exitCode = 1;
+        auto* module = ModuleRegistry::FindByExtension("htrace");
+        if (!module) {
+            log::Loge("Error: No parser found for htrace files");
+        } else if (ProcessFile(opt_.files.front(), *module, ctx)) {
+            exitCode = 0;
         }
         log::Logi(style::Bold("=== Trace processing completed ==="));
-        return allOk ? 0 : 1;
+        return exitCode;
     }
 };
 

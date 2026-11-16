@@ -77,7 +77,7 @@ def derive_bin_subdir(name: str):
     if stem is None:
         return None
     for suffix, sub in RELEASE_SUFFIX_TO_BIN.items():
-        if stem.endswith("-" + suffix):
+        if stem.endswith("-{}".format(suffix)):
             return sub
     return None
 
