@@ -370,6 +370,11 @@ std::shared_ptr<HookRecord> HookRecordFactory::GetHookRecord(const int8_t shared
         freeRecord->SetAddr(freeAddr);
         return freeRecord;
     }
+    if (size < sizeof(BaseStackRawData)) {
+        PROFILER_LOG_ERROR(LOG_CORE, "GetHookRecord size %u is less than BaseStackRawData size %zu", size,
+                           sizeof(BaseStackRawData));
+        return nullptr;
+    }
     auto rawStack = GetRawStackFromCache();
     if (!InitRawStack(rawStack, sharedMemData, size, storeData, callback) || rawStack->stackContext == nullptr) {
         return nullptr;
@@ -430,7 +435,13 @@ std::shared_ptr<HookRecord> HookRecordFactory::GetHookRecord(const int8_t shared
         }
     } else {
         size_t rawRealSize = sizeof(BaseStackRawData) + MAX_REG_SIZE * sizeof(char);
-        rawStack->stackSize = size - rawRealSize;
+        if (size > rawRealSize) {
+            rawStack->stackSize = size - rawRealSize;
+        } else {
+            PROFILER_LOG_DEBUG(LOG_CORE, "GetHookRecord dwarf record size %u is not larger than rawRealSize %zu",
+                               size, rawRealSize);
+            rawStack->stackSize = 0;
+        }
         if (rawStack->stackSize > 0) {
             rawStack->stackData = rawStack->baseStackData.data() + rawRealSize;
         }
