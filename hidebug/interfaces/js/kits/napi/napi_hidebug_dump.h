@@ -17,12 +17,14 @@
 #define NAPI_HIDEBUG_DUMP_H
 
 #include "napi/native_api.h"
+#include <string>
 
 namespace OHOS {
 namespace HiviewDFX {
 napi_value DumpHeapData(napi_env env, napi_callback_info info);
 napi_value DumpJsHeapData(napi_env env, napi_callback_info info);
 napi_value DumpJsRawHeapData(napi_env env, napi_callback_info info);
+napi_value ResolveErrorCode(napi_env env, const int errCode, const std::string& errMsg = "");
 }
 }
 

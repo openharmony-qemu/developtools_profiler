@@ -541,7 +541,7 @@ describe("HidebugJsTest", function () {
             expect(false).assertTrue();
         } catch (error) {
             expect(error.code === "401").assertTrue();
-            expect(error.message === "Invalid parameter, unknown property.").assertTrue();
+            expect(error.message === "Parameter error. Unknown property.").assertTrue();
         }
     })
 
