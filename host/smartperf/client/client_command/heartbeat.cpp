@@ -51,7 +51,12 @@ void Heartbeat::HeartbeatRule()
 {
     while (isrunning) {
         auto end = std::chrono::steady_clock::now();
-        auto duration = std::chrono::duration_cast<std::chrono::seconds>(end - updateStart).count();
+        std::chrono::steady_clock::time_point startCopy;
+        {
+            std::unique_lock<std::mutex> lock(mtx);
+            startCopy = updateStart;
+        }
+        auto duration = std::chrono::duration_cast<std::chrono::seconds>(end - startCopy).count();
         if (duration > timeout) {
             LOGD("Socket disconnected!");
             KillSpId();

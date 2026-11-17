@@ -34,8 +34,7 @@ std::map<std::string, std::string> Capture::ItemData()
 {
     std::map<std::string, std::string> result;
     const int two = 2;
-    const int modResult = callNum % two;
-    callNum++;
+    const int modResult = callNum.fetch_add(1) % two;
     curTime = GetCurTimes();
     std::string screenCapPath = "data/local/tmp/capture/screenCap_" + std::to_string(curTime);
     std::string path = "NA";
@@ -66,10 +65,11 @@ void Capture::SocketMessage()
 {
     isSocketMessage = true;
 }
-void Capture::ThreadGetCatch()
+void Capture::ThreadGetCatch(long long captureTime)
 {
     const std::string captureDir = "/data/local/tmp/capture";
-    const std::string savePath = captureDir + "/screenCap_" + std::to_string(curTime) + ".png";
+    //使用调用线程传入的captureTime，不再读this->curTime，避免与下一次ItemData的写并发
+    const std::string savePath = captureDir + "/screenCap_" + std::to_string(captureTime) + ".png";
     SPUtils::CreateDir(captureDir);
     std::ostringstream errorRecv;
     mode_t oldMask = umask(0);
@@ -88,11 +88,12 @@ void Capture::ThreadGetCatch()
 }
 
 
-void Capture::ThreadGetCatchSocket()
+void Capture::ThreadGetCatchSocket(long long captureTime)
 {
-    std::string captureTime = std::to_string(curTime);
+    //使用调用线程快照传入的captureTime，避免this->curTime的竞争
+    std::string captureTimeStr = std::to_string(captureTime);
     std::string captureDir = "/data/local/tmp/capture";
-    std::string savePath = captureDir + "/screenCap_" + captureTime + ".jpeg";
+    std::string savePath = captureDir + "/screenCap_" + captureTimeStr + ".jpeg";
     std::string cmdResult = "";
     SPUtils::CreateDir(captureDir);
     mode_t oldMask = umask(0);
@@ -113,15 +114,17 @@ void Capture::ThreadGetCatchSocket()
 
 void Capture::TriggerGetCatch()
 {
-    std::thread([this]() {
-        this->ThreadGetCatch();
+    long long captureTime = curTime;
+    std::thread([this, captureTime]() {
+        this->ThreadGetCatch(captureTime);
     }).detach();
 }
 
 void Capture::TriggerGetCatchSocket()
 {
-    std::thread([this]() {
-        this->ThreadGetCatchSocket();
+    long long captureTime = curTime;
+    std::thread([this, captureTime]() {
+        this->ThreadGetCatchSocket(captureTime);
     }).detach();
 }
 

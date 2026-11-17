@@ -167,7 +167,10 @@ ErrCode SPTask::InitTask(const std::string &recvStr)
 
 void SPTask::InitDataFile()
 {
-    gpuCounter.GetGpuCounterSaveReportData().clear();
+    {
+        std::lock_guard<std::mutex> lock(GpuCounter::GetInstance().GetGpuCounterLock());
+        gpuCounter.GetGpuCounterSaveReportData().clear();
+    }
     startTime = SPUtils::GetCurTime();
     std::vector<std::string> files = {
         "sdk_data.csv",

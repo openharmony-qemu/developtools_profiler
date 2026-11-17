@@ -20,6 +20,7 @@
 #include <iostream>
 #include <thread>
 #include <string>
+#include <mutex>
 #include <regex>
 #include "parameters.h"
 #include "include/sp_utils.h"
@@ -36,6 +37,7 @@ using namespace OHOS::HiviewDFX::UCollect;
 namespace OHOS {
 namespace SmartPerf {
 const int COLLECT_INTERVAL = 6;
+std::mutex g_ramDataMtx;
 bool g_flagFirst = false;
 std::map<std::string, std::string> procRamInfoLast {
         {"pss", "NA"},
@@ -98,15 +100,30 @@ std::map<std::string, std::string> RAM::ItemData()
     result = RAM::GetSysRamInfo();
     if (!processId.empty()) {
         std::map<std::string, std::string> procRamInfomation;
-        if (g_flagFirst) {
-            RAM::TriggerGetPss();
-        } else {
-            procRamInfoLast = RAM::GetRamInfo();
-            g_flagFirst = true;
+        bool needSysCollect = false;
+        {
+            std::lock_guard<std::mutex> lock(g_ramDataMtx);
+            if (g_flagFirst) {
+                RAM::TriggerGetPss();
+            } else {
+                needSysCollect = true;
+            }
         }
-        if (!procRamInfoLast.empty()) {
-            procRamInfomation = procRamInfoLast;
-        } else {
+        if (needSysCollect) {
+            auto newInfo = RAM::GetRamInfo();
+            {
+                std::lock_guard<std::mutex> lock(g_ramDataMtx);
+                procRamInfoLast = std::move(newInfo);
+                g_flagFirst = true;
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(g_ramDataMtx);
+            if (!procRamInfoLast.empty()) {
+                procRamInfomation = procRamInfoLast;
+            }
+        }
+        if (procRamInfomation.empty()) {
             procRamInfomation = ProcMemNaInfo();
             std::map<std::string, std::string> childNaInfo = ChildProcMemNaInfo();
             procRamInfomation.insert(childNaInfo.begin(), childNaInfo.end());
@@ -128,7 +145,9 @@ std::map<std::string, std::string> RAM::ItemData()
 
 void RAM::ThreadGetPss()
 {
-    procRamInfoLast = RAM::GetRamInfo();
+    auto newInfo = RAM::GetRamInfo();
+    std::lock_guard<std::mutex> lock(g_ramDataMtx);
+    procRamInfoLast = std::move(newInfo);
 }
 
 void RAM::TriggerGetPss()
@@ -140,11 +159,13 @@ void RAM::TriggerGetPss()
 
 void RAM::SetFirstFlag()
 {
+    std::lock_guard<std::mutex> lock(g_ramDataMtx);
     g_flagFirst = false;
 }
 
 void RAM::SetHapFirstFlag()
 {
+    std::lock_guard<std::mutex> lock(g_ramDataMtx);
     g_flagFirst = true;
 }
 
