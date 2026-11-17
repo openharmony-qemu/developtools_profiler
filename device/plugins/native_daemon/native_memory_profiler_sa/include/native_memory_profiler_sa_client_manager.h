@@ -31,8 +31,13 @@ using Range = std::pair<uint64_t, uint64_t>;
 struct MemSaConfig {
     uint64_t mask = 0;
     std::map<std::string, std::pair<Range, Range>> hookSizes;
+    uint32_t sampleInterval = 0;
     bool asyncStackEnable = false;
+    bool nestedAsyncStackEnable = true;
     uint64_t asyncFlag = 0;
+    uint32_t asyncNestingDepth = 1;
+    uint32_t asyncTaskStackDepth = 16;
+    bool discardDestroyedTraces = true;
     bool mmapAnonymousOnly = false;
 };
 
@@ -95,6 +100,8 @@ public:
         ProfilingDumpCallback callback);
     
 private:
+    static std::shared_ptr<NativeMemoryProfilerSaConfig> BuildMemSaConfig(pid_t pid, uint32_t duration,
+        MemSaConfig& saConfig);
     static int32_t StartByType(int32_t type, std::shared_ptr<NativeMemoryProfilerSaConfig>& config,
         ProfilingCallback callback);
     static int32_t StopSync();

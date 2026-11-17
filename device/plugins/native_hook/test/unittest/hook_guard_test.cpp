@@ -229,4 +229,35 @@ HWTEST_F(HookGuardTest, CheckRestraceConditionsBasicTest, TestSize.Level0)
     EXPECT_TRUE(HookGuard::CheckRestraceConditions(RES_GPU_CL_IMAGE, 3));
     EXPECT_FALSE(HookGuard::CheckRestraceConditions(RES_GPU_CL_BUFFER, 4));
 }
+
+/**
+ * @tc.name: ShouldSampleZeroIntervalTest
+ * @tc.desc: Verify ShouldSample returns false when sampleInterval=0 (no sampling).
+ * @tc.type: FUNC
+ */
+HWTEST_F(HookGuardTest, ShouldSampleZeroIntervalTest, TestSize.Level0)
+{
+    pthread_key_t key;
+    ASSERT_EQ(pthread_key_create(&key, nullptr), 0);
+    g_clientConfig.sampleInterval = 0;
+    EXPECT_FALSE(HookGuard::ShouldSample(1024, key));
+    EXPECT_FALSE(HookGuard::ShouldSample(1, key));
+    EXPECT_FALSE(HookGuard::ShouldSample(0, key));
+    pthread_key_delete(key);
+}
+
+/**
+ * @tc.name: ShouldSampleOneIntervalTest
+ * @tc.desc: Verify ShouldSample returns false when sampleInterval=1 (MIN_SAMPLER_INTERVAL boundary).
+ * @tc.type: FUNC
+ */
+HWTEST_F(HookGuardTest, ShouldSampleOneIntervalTest, TestSize.Level0)
+{
+    pthread_key_t key;
+    ASSERT_EQ(pthread_key_create(&key, nullptr), 0);
+    g_clientConfig.sampleInterval = 1;
+    EXPECT_FALSE(HookGuard::ShouldSample(1024, key));
+    EXPECT_FALSE(HookGuard::ShouldSample(1, key));
+    pthread_key_delete(key);
+}
 }

@@ -1370,6 +1370,10 @@ void __attribute__((noinline)) hook_restrace(unsigned long long mask,
         !ohos_set_filter_size(size, nullptr)) {
         return;
     }
+    unsigned long long sampleMask = RES_GPU_MASK | RES_DMABUF_MASK | RES_FD_DMABUF | RES_ASHMEM_MASK | RES_FD_ASHMEM;
+    if ((mask & sampleMask) && HookGuard::ShouldSample(size, g_sampleKey)) {
+        return;
+    }
 
     PERF_TRACK(OperatType::restrace);
 

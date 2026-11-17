@@ -532,8 +532,8 @@ int32_t NativeMemoryProfilerSaClientManager::Start(int fd, pid_t pid, uint32_t d
     });
 }
 
-static std::shared_ptr<NativeMemoryProfilerSaConfig> BuildMemSaConfig(pid_t pid, uint32_t duration,
-    MemSaConfig& saConfig)
+std::shared_ptr<NativeMemoryProfilerSaConfig> NativeMemoryProfilerSaClientManager::BuildMemSaConfig(pid_t pid,
+    uint32_t duration, MemSaConfig& saConfig)
 {
     auto config = std::make_shared<NativeMemoryProfilerSaConfig>();
     config->pid_ = static_cast<int32_t>(pid);
@@ -546,8 +546,13 @@ static std::shared_ptr<NativeMemoryProfilerSaConfig> BuildMemSaConfig(pid_t pid,
         config->mmapDisable_ = true;
         config->memtraceEnable_ = true;
     }
+    config->sampleInterval_ = saConfig.sampleInterval;
     config->asyncStackEnable_ = saConfig.asyncStackEnable;
+    config->nestedAsyncStackEnable_ = saConfig.nestedAsyncStackEnable;
     config->asyncFlag_ = saConfig.asyncFlag;
+    config->asyncNestingDepth_ = saConfig.asyncNestingDepth;
+    config->asyncTaskStackDepth_ = saConfig.asyncTaskStackDepth;
+    config->discardDestroyedTraces_ = saConfig.discardDestroyedTraces;
     config->traceMask_ = saConfig.mask;
     config->shareMemorySize_ = CALL_STACK_SMS;
     if (!saConfig.hookSizes.empty()) {

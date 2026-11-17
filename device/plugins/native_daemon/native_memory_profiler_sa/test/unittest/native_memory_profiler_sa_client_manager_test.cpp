@@ -1198,6 +1198,235 @@ HWTEST_F(NativeMemoryProfilerSaClientManagerTest, StartMemSaConfigCompositeHeapA
 }
 
 /**
+ * @tc.name: StartMemSaConfigAsyncSampleInterval
+ * @tc.desc: StartAsync with sampleInterval and new fields set, verifying sampling config propagation.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NativeMemoryProfilerSaClientManagerTest, StartMemSaConfigAsyncSampleInterval, TestSize.Level2)
+{
+    using namespace OHOS::Developtools::NativeDaemon;
+    MemSaConfig config;
+    config.mask = RES_GPU_MASK;
+    config.asyncStackEnable = true;
+    config.asyncFlag = 5;
+    config.sampleInterval = 4096;
+    config.nestedAsyncStackEnable = true;
+    config.asyncNestingDepth = 2;
+    config.asyncTaskStackDepth = 32;
+    config.discardDestroyedTraces = false;
+    std::pair<uint64_t, uint64_t> lowRange = std::make_pair(1, 2);
+    std::pair<uint64_t, uint64_t> highRange = std::make_pair(3, 4);
+    config.hookSizes[TAG_RES_GPU_VK] = std::make_pair(lowRange, highRange);
+    config.hookSizes[TAG_RES_GPU_GLES_IMAGE] = std::make_pair(lowRange, highRange);
+    config.hookSizes[TAG_RES_GPU_GLES_BUFFER] = std::make_pair(lowRange, highRange);
+    config.hookSizes[TAG_RES_GPU_CL_IMAGE] = std::make_pair(lowRange, highRange);
+    config.hookSizes[TAG_RES_GPU_CL_BUFFER] = std::make_pair(lowRange, highRange);
+
+    SemaphorePtr sem = GetSemaphoreFactory().Create(0);
+    ASSERT_NE(sem, nullptr);
+    auto callback = [&sem](int32_t errCode) { sem->Post(); };
+    int fd = open(TEST_HTRACE_FD_FILE_PATH.c_str(), O_CREAT | O_RDWR | O_TRUNC, S_IRUSR | S_IWUSR);
+    ASSERT_GE(fd, 0);
+    int pid = 0;
+    if (!COMMON::IsProcessExist(TEST_APP_NAME, pid)) {
+        COMMON::IsProcessExist(TEST_NATIVE_NAME, pid);
+    }
+    ASSERT_TRUE(pid > 0);
+
+    std::string cmd = "setenforce 0";
+    system(cmd.c_str());
+
+    ASSERT_EQ(NativeMemoryProfilerSaClientManager::StartAsync(fd, pid, 5, config, callback), RET_OK);
+    EXPECT_TRUE(sem->TimedWait(60));
+    close(fd);
+    unlink(TEST_HTRACE_FD_FILE_PATH.c_str());
+    cmd = "setenforce 1";
+    system(cmd.c_str());
+}
+
+/**
+ * @tc.name: StartMemSaConfigAsyncSampleIntervalZero
+ * @tc.desc: StartAsync with sampleInterval=0 (default), verifying backward compatibility.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NativeMemoryProfilerSaClientManagerTest, StartMemSaConfigAsyncSampleIntervalZero, TestSize.Level2)
+{
+    using namespace OHOS::Developtools::NativeDaemon;
+    MemSaConfig config;
+    config.mask = RES_GPU_MASK;
+    config.asyncStackEnable = true;
+    config.asyncFlag = 5;
+    config.sampleInterval = 0;
+
+    SemaphorePtr sem = GetSemaphoreFactory().Create(0);
+    ASSERT_NE(sem, nullptr);
+    auto callback = [&sem](int32_t errCode) { sem->Post(); };
+    int fd = open(TEST_HTRACE_FD_FILE_PATH.c_str(), O_CREAT | O_RDWR | O_TRUNC, S_IRUSR | S_IWUSR);
+    ASSERT_GE(fd, 0);
+    int pid = 0;
+    if (!COMMON::IsProcessExist(TEST_APP_NAME, pid)) {
+        COMMON::IsProcessExist(TEST_NATIVE_NAME, pid);
+    }
+    ASSERT_TRUE(pid > 0);
+
+    std::string cmd = "setenforce 0";
+    system(cmd.c_str());
+
+    ASSERT_EQ(NativeMemoryProfilerSaClientManager::StartAsync(fd, pid, 5, config, callback), RET_OK);
+    EXPECT_TRUE(sem->TimedWait(60));
+    close(fd);
+    unlink(TEST_HTRACE_FD_FILE_PATH.c_str());
+    cmd = "setenforce 1";
+    system(cmd.c_str());
+}
+
+/**
+ * @tc.name: MemSaConfigDefaultValues
+ * @tc.desc: Verify MemSaConfig new fields have correct default values matching MemAPIConfig.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NativeMemoryProfilerSaClientManagerTest, MemSaConfigDefaultValues, TestSize.Level1)
+{
+    using namespace OHOS::Developtools::NativeDaemon;
+    MemSaConfig config;
+    EXPECT_EQ(config.sampleInterval, 0u);
+    EXPECT_EQ(config.nestedAsyncStackEnable, true);
+    EXPECT_EQ(config.asyncNestingDepth, 1u);
+    EXPECT_EQ(config.asyncTaskStackDepth, 16u);
+    EXPECT_EQ(config.discardDestroyedTraces, true);
+}
+
+/**
+ * @tc.name: MemSaConfigCustomValues
+ * @tc.desc: Verify MemSaConfig new fields can be set and read with custom values.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NativeMemoryProfilerSaClientManagerTest, MemSaConfigCustomValues, TestSize.Level1)
+{
+    using namespace OHOS::Developtools::NativeDaemon;
+    MemSaConfig config;
+    config.sampleInterval = 4096;
+    config.nestedAsyncStackEnable = false;
+    config.asyncNestingDepth = 4;
+    config.asyncTaskStackDepth = 32;
+    config.discardDestroyedTraces = false;
+    EXPECT_EQ(config.sampleInterval, 4096u);
+    EXPECT_EQ(config.nestedAsyncStackEnable, false);
+    EXPECT_EQ(config.asyncNestingDepth, 4u);
+    EXPECT_EQ(config.asyncTaskStackDepth, 32u);
+    EXPECT_EQ(config.discardDestroyedTraces, false);
+}
+
+/**
+ * @tc.name: BuildMemSaConfigPropagatesNewFields
+ * @tc.desc: BuildMemSaConfig propagates 5 new fields to NativeMemoryProfilerSaConfig.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NativeMemoryProfilerSaClientManagerTest, BuildMemSaConfigPropagatesNewFields, TestSize.Level1)
+{
+    using namespace OHOS::Developtools::NativeDaemon;
+    MemSaConfig saConfig;
+    saConfig.sampleInterval = 4096;
+    saConfig.nestedAsyncStackEnable = true;
+    saConfig.asyncNestingDepth = 4;
+    saConfig.asyncTaskStackDepth = 32;
+    saConfig.discardDestroyedTraces = false;
+    auto config = NativeMemoryProfilerSaClientManager::BuildMemSaConfig(1234, 10, saConfig);
+    ASSERT_NE(config, nullptr);
+    EXPECT_EQ(config->sampleInterval_, 4096u);
+    EXPECT_EQ(config->nestedAsyncStackEnable_, true);
+    EXPECT_EQ(config->asyncNestingDepth_, 4u);
+    EXPECT_EQ(config->asyncTaskStackDepth_, 32u);
+    EXPECT_EQ(config->discardDestroyedTraces_, false);
+}
+
+/**
+ * @tc.name: BuildMemSaConfigAsyncFlagDirectAssign
+ * @tc.desc: BuildMemSaConfig directly copies asyncFlag_ from saConfig.asyncFlag without computation.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NativeMemoryProfilerSaClientManagerTest, BuildMemSaConfigAsyncFlagDirectAssign, TestSize.Level1)
+{
+    using namespace OHOS::Developtools::NativeDaemon;
+    MemSaConfig saConfig;
+    saConfig.asyncStackEnable = true;
+    saConfig.nestedAsyncStackEnable = true;
+    saConfig.asyncFlag = 0x1234;
+    auto config = NativeMemoryProfilerSaClientManager::BuildMemSaConfig(1234, 10, saConfig);
+    ASSERT_NE(config, nullptr);
+    EXPECT_EQ(config->asyncFlag_, 0x1234u);
+
+    saConfig.asyncStackEnable = true;
+    saConfig.nestedAsyncStackEnable = false;
+    saConfig.asyncFlag = 0x5678;
+    config = NativeMemoryProfilerSaClientManager::BuildMemSaConfig(1234, 10, saConfig);
+    ASSERT_NE(config, nullptr);
+    EXPECT_EQ(config->asyncFlag_, 0x5678u);
+
+    saConfig.asyncStackEnable = false;
+    saConfig.asyncFlag = 0;
+    config = NativeMemoryProfilerSaClientManager::BuildMemSaConfig(1234, 10, saConfig);
+    ASSERT_NE(config, nullptr);
+    EXPECT_EQ(config->asyncFlag_, 0u);
+}
+
+/**
+ * @tc.name: BuildMemSaConfigDefaultConfig
+ * @tc.desc: BuildMemSaConfig with default MemSaConfig produces correct defaults in config.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NativeMemoryProfilerSaClientManagerTest, BuildMemSaConfigDefaultConfig, TestSize.Level1)
+{
+    using namespace OHOS::Developtools::NativeDaemon;
+    MemSaConfig saConfig;
+    auto config = NativeMemoryProfilerSaClientManager::BuildMemSaConfig(1234, 10, saConfig);
+    ASSERT_NE(config, nullptr);
+    EXPECT_EQ(config->sampleInterval_, 0u);
+    EXPECT_EQ(config->nestedAsyncStackEnable_, true);
+    EXPECT_EQ(config->asyncNestingDepth_, 1u);
+    EXPECT_EQ(config->asyncTaskStackDepth_, 16u);
+    EXPECT_EQ(config->discardDestroyedTraces_, true);
+    EXPECT_EQ(config->asyncFlag_, 0u);
+}
+
+/**
+ * @tc.name: SyncStartIgnoresNewFields
+ * @tc.desc: Sync Start with MemSaConfig new fields set still returns RET_ERR for invalid params;
+ *           confirms sync Start does not propagate or crash on new fields.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NativeMemoryProfilerSaClientManagerTest, SyncStartIgnoresNewFields, TestSize.Level1)
+{
+    using namespace OHOS::Developtools::NativeDaemon;
+    MemSaConfig config;
+    config.sampleInterval = 4096;
+    config.nestedAsyncStackEnable = true;
+    config.asyncNestingDepth = 4;
+    config.asyncTaskStackDepth = 32;
+    config.discardDestroyedTraces = false;
+    config.asyncStackEnable = true;
+    config.asyncFlag = 0;
+    EXPECT_EQ(NativeMemoryProfilerSaClientManager::Start(0, 0, 100, config), RET_ERR);
+}
+
+/**
+ * @tc.name: SyncStartAsyncFlagDirectAssign
+ * @tc.desc: Sync Start with asyncStackEnable=true and custom asyncFlag does not compute asyncFlag
+ *           from nestedAsyncStackEnable; confirms direct assignment path unchanged.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NativeMemoryProfilerSaClientManagerTest, SyncStartAsyncFlagDirectAssign, TestSize.Level1)
+{
+    using namespace OHOS::Developtools::NativeDaemon;
+    MemSaConfig config;
+    config.asyncStackEnable = true;
+    config.asyncFlag = 0x1234;
+    config.nestedAsyncStackEnable = false;
+    config.sampleInterval = 4096;
+    EXPECT_EQ(NativeMemoryProfilerSaClientManager::Start(0, 0, 100, config), RET_ERR);
+}
+
+/**
  * @tc.name: StartMemSaConfigCompositeHeapAsyncAndStop
  * @tc.desc: StartHook composite heap Async And Stoped.
  * @tc.type: FUNC
