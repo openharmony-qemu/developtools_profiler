@@ -785,6 +785,7 @@ void SpThreadSocket::HandleNullAddMsg(SpServerSocket &spSocket, SpProfiler *prof
             if (!HandleDeleteReport(spSocket, recvBuf)) {
                 return;
             }
+            break;
         case MessageType::APP_STOP_COLLECT:
             HandleAppStopCollect(spSocket, retCode);
             break;
