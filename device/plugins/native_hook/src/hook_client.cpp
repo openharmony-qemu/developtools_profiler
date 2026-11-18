@@ -20,6 +20,7 @@
 #include <fcntl.h>
 #include <iostream>
 #include <malloc.h>
+#include <memory>
 #include <new>
 #include <pthread.h>
 #include <string>
@@ -277,7 +278,8 @@ void* MallocHookStart(void* disableHookCallback)
                                                           &g_targetLibRange, &g_sharedMemCount,
                                                           reinterpret_cast<void (*)()>(disableHookCallback));
         if (g_hookClient->GetConnectState()) {
-            g_addrHandler = std::make_shared<LowAddrHandler>();
+            (std::atomic_store)(&g_addrHandler,
+                std::shared_ptr<AddressHandler>(std::make_shared<LowAddrHandler>()));
 #ifdef __aarch64__
             g_wholeAddrHandler = std::make_shared<WholeAddrHandler>();
             g_midPartHandler = std::make_shared<MidAddrHandler>();
@@ -355,6 +357,7 @@ void* ohos_release_on_end(void*)
     }
     PROFILER_LOG_INFO(LOG_CORE, "ohos_release_on_end begin!");
     g_hookReady = false;
+    g_disableHook = true;
     if (g_hookClient != nullptr) {
         g_hookClient->SendEndMsg();
         PERF_PRINT_RESULTS();
@@ -364,7 +367,7 @@ void* ohos_release_on_end(void*)
     while (g_hookClientUseCount.load(std::memory_order_acquire) > 0) {
         std::this_thread::sleep_for(std::chrono::milliseconds(timeSleep));
     }
-    g_addrHandler = nullptr;
+    (std::atomic_store)(&g_addrHandler, std::shared_ptr<AddressHandler>());
     g_hookClient = nullptr;
     DisableArkTsHookIfNeeded();
     g_clientConfig.Reset();
@@ -614,8 +617,7 @@ static void inline __attribute__((always_inline)) SetStackRawData(BaseStackRawDa
 
 static void inline __attribute__((always_inline)) AddAllocAddr(void* pRet)
 {
-    std::weak_ptr<AddressHandler> weakHandler = g_addrHandler;
-    auto addrHandler = weakHandler.lock();
+    auto addrHandler = (std::atomic_load)(&g_addrHandler);
     if ((g_clientConfig.sampleInterval >= THRESHOLD) && (addrHandler != nullptr)) {
         addrHandler->AddAllocAddr(reinterpret_cast<uint64_t>(pRet));
     }
@@ -965,8 +967,7 @@ void HookFreeStatisticsInterval(void (*free_func)(void*), void* p)
         return;
     }
     PERF_TRACK(OperatType::free);
-    std::weak_ptr<AddressHandler> weakHandler = g_addrHandler;
-    auto addrHandler = weakHandler.lock();
+    auto addrHandler = (std::atomic_load)(&g_addrHandler);
     if ((g_clientConfig.sampleInterval >= THRESHOLD) && (addrHandler != nullptr)) {
         if (!addrHandler->CheckAddr(reinterpret_cast<uint64_t>(p))) {
             free_func(p);
@@ -1007,8 +1008,7 @@ extern "C" __attribute__((visibility("default"), used)) void hook_free(void (*fr
     }
     PERF_TRACK(OperatType::free);
 
-    std::weak_ptr<AddressHandler> weakHandler = g_addrHandler;
-    auto addrHandler = weakHandler.lock();
+    auto addrHandler = (std::atomic_load)(&g_addrHandler);
     if ((g_clientConfig.sampleInterval >= THRESHOLD) && (addrHandler != nullptr)) {
         if (!addrHandler->CheckAddr(reinterpret_cast<uint64_t>(p))) {
             return;

@@ -14,23 +14,76 @@
  */
 
 #include <csignal>
+#include <atomic>
+#include <cerrno>
+#include <pthread.h>
+#include <semaphore.h>
 #include "profiler_command_executor.h"
 #include "profiler_session_manager.h"
 #include "common.h"
 
 namespace {
+sem_t g_exitSem;
+pthread_t g_watcherThread;
+std::atomic<bool> g_watcherRunning{false};
+
 void SignalHandler(int signal)
 {
     if (signal == SIGINT) {
-        ProfilerSessionManager::GetInstance().RequestExit();
+        sem_post(&g_exitSem);
     }
+}
+
+void* ExitWatcher(void*)
+{
+    while (g_watcherRunning.load(std::memory_order_acquire)) {
+        if (sem_wait(&g_exitSem) != 0) {
+            continue; // EINTR 重试
+        }
+        if (g_watcherRunning.load(std::memory_order_acquire)) {
+            ProfilerSessionManager::GetInstance().RequestExit();
+        }
+    }
+    return nullptr;
+}
+
+void StartExitWatcher()
+{
+    if (sem_init(&g_exitSem, 0, 0) != 0) {
+        return;
+    }
+    g_watcherRunning = true;
+    if (pthread_create(&g_watcherThread, nullptr, ExitWatcher, nullptr) != 0) {
+        g_watcherRunning = false;
+        sem_destroy(&g_exitSem);
+        return;
+    }
+    if (signal(SIGINT, SignalHandler) == SIG_ERR) {
+        printf("install SIGINT handler failed, errno=%d\n", errno);
+    }
+}
+
+void StopExitWatcher()
+{
+    if (!g_watcherRunning.exchange(false)) {
+        return;
+    }
+    if (signal(SIGINT, SIG_DFL) == SIG_ERR) {
+        printf("reset SIGINT handler failed, errno=%d\n", errno);
+    }
+    sem_post(&g_exitSem); // 唤醒阻塞中的 sem_wait
+    pthread_join(g_watcherThread, nullptr);
+    sem_destroy(&g_exitSem);
 }
 } // namespace
 
 int main(int argc, char* argv[])
 {
-    signal(SIGINT, SignalHandler);
-    
+    StartExitWatcher();
+
     ProfilerCommandExecutor executor;
-    return executor.Run(argc, argv);
+    int ret = executor.Run(argc, argv);
+
+    StopExitWatcher(); // 在静态析构前收线,避免触碰已析构的单例资源
+    return ret;
 }

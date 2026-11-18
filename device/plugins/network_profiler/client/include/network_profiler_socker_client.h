@@ -16,6 +16,7 @@
 #ifndef NETWORK_PROFILER_SOCKET_CLIENT
 #define NETWORK_PROFILER_SOCKET_CLIENT
 
+#include <memory>
 #include "service_base.h"
 #include "network_profiler_write.h"
 #include "unix_socket_client.h"
@@ -46,7 +47,7 @@ public:
     }
     void Reset()
     {
-        writer_ = nullptr;
+        std::atomic_store(&writer_, std::shared_ptr<NetworkProfilerWriter>());
     }
 
 private:

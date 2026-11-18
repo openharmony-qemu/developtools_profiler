@@ -50,11 +50,18 @@ public:
  */
 HWTEST_F(HookGuardTest, IsReadyTest, TestSize.Level0)
 {
+    g_disableHook = false;
     g_hookReady = true;
     EXPECT_TRUE(HookGuard::IsReady());
 
     g_hookReady = false;
     EXPECT_FALSE(HookGuard::IsReady());
+
+    g_hookReady = true;
+    g_disableHook = true;
+    EXPECT_FALSE(HookGuard::IsReady());
+    g_hookReady = false;
+    g_disableHook = false;
 }
 
 /**

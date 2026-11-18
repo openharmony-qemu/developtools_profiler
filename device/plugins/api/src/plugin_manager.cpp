@@ -36,6 +36,29 @@ constexpr char HEX_CHARS[] = "0123456789abcdef";
 #define HHB(v) (((v) & 0xF0) >> 4)
 #define LHB(v)  ((v) & 0x0F)
 
+class PluginModuleGuard {
+public:
+    explicit PluginModuleGuard(const PluginModulePtr& plugin) : plugin_(plugin)
+    {
+        acquired_ = (plugin_ != nullptr) && plugin_->TryAcquire();
+    }
+    ~PluginModuleGuard()
+    {
+        if (acquired_) {
+            plugin_->Release();
+        }
+    }
+    PluginModuleGuard(const PluginModuleGuard&) = delete;
+    PluginModuleGuard& operator=(const PluginModuleGuard&) = delete;
+    bool IsValid() const
+    {
+        return acquired_;
+    }
+private:
+    PluginModulePtr plugin_;
+    bool acquired_ = false;
+};
+
 std::string ComputeFileSha256(const std::string& path)
 {
     uint8_t out[SHA256_DIGEST_LEN];
@@ -148,7 +171,11 @@ bool PluginManager::RegisterPlugin(const PluginModulePtr& plugin, const std::str
         if (response.status() == ResponseStatus::OK) {
             PROFILER_LOG_DEBUG(LOG_CORE, "%s:response.plugin_id() = %d", __func__, response.plugin_id());
             pluginIds_[pluginInfo.name] = response.plugin_id();
-            pluginModules_.insert(std::pair<uint32_t, std::shared_ptr<PluginModule>>(response.plugin_id(), plugin));
+            {
+                std::lock_guard<std::mutex> lock(modulesMutex_);
+                pluginModules_.insert(
+                    std::pair<uint32_t, std::shared_ptr<PluginModule>>(response.plugin_id(), plugin));
+            }
             pluginPathAndNameMap_.insert(
                 {pluginPath, pluginInfo.name}
             );
@@ -165,6 +192,37 @@ bool PluginManager::RegisterPlugin(const PluginModulePtr& plugin, const std::str
     return true;
 }
 
+bool PluginManager::StopAndUnloadPlugin(const PluginModulePtr& plugin, const std::string& pluginName)
+{
+    // stop plugin if plugin running
+    if (plugin->IsRunning()) {
+        PROFILER_LOG_WARN(LOG_CORE, "%s:plugin delete while using, stop plugin", __func__);
+
+        // delete schedule task if POLLING mode
+        if (plugin->GetSampleMode() == PluginModule::SampleMode::POLLING ||
+            plugin->GetSampleMode() == PluginModule::SampleMode::STREAMING) {
+            PROFILER_LOG_WARN(LOG_CORE, "%s:delete schedule task plugin name = %s", __func__, pluginName.c_str());
+            if (!scheduleTaskManager_.UnscheduleTask(scheduleTask_[pluginName])) {
+                PROFILER_LOG_WARN(LOG_CORE, "%s:delete schedule task plugin name = %s failed!",
+                                  __func__, pluginName.c_str());
+            }
+        }
+
+        if (!plugin->StopSession()) {
+            PROFILER_LOG_WARN(LOG_CORE, "%s:plugin stop failed!", __func__);
+        }
+    }
+
+    // Unload plugin if plugin loaded
+    if (plugin->IsLoaded()) {
+        PROFILER_LOG_WARN(LOG_CORE, "%s:plugin delete while using, unload plugin", __func__);
+        if (!plugin->Unload()) {
+            PROFILER_LOG_WARN(LOG_CORE, "%s:unload plugin failed!", __func__);
+        }
+    }
+    return true;
+}
+
 bool PluginManager::RemovePlugin(const std::string& pluginPath)
 {
     CHECK_TRUE(pluginPathAndNameMap_.count(pluginPath) != 0, false,
@@ -178,32 +236,17 @@ bool PluginManager::RemovePlugin(const std::string& pluginPath)
     }
     uint32_t index = it->second;
 
-    // stop plugin if plugin running
-    if (pluginModules_[index]->IsRunning()) {
-        PROFILER_LOG_WARN(LOG_CORE, "%s:plugin delete while using, stop plugin", __func__);
-
-        // delete schedule task if POLLING mode
-        if (pluginModules_[index]->GetSampleMode() == PluginModule::SampleMode::POLLING ||
-            pluginModules_[index]->GetSampleMode() == PluginModule::SampleMode::STREAMING) {
-            PROFILER_LOG_WARN(LOG_CORE, "%s:delete schedule task plugin name = %s", __func__, pluginName.c_str());
-            if (!scheduleTaskManager_.UnscheduleTask(scheduleTask_[pluginName])) {
-                PROFILER_LOG_WARN(LOG_CORE, "%s:delete schedule task plugin name = %s failed!",
-                                  __func__, pluginName.c_str());
-            }
+    PluginModulePtr plugin;
+    {
+        std::lock_guard<std::mutex> lock(modulesMutex_);
+        auto moduleIter = pluginModules_.find(index);
+        if (moduleIter == pluginModules_.end()) {
+            PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not exist", __func__);
+            return false;
         }
-
-        if (!pluginModules_[index]->StopSession()) {
-            PROFILER_LOG_WARN(LOG_CORE, "%s:plugin stop failed!", __func__);
-        }
+        plugin = moduleIter->second;
     }
-
-    // Unload plugin if plugin loaded
-    if (pluginModules_[index]->IsLoaded()) {
-        PROFILER_LOG_WARN(LOG_CORE, "%s:plugin delete while using, unload plugin", __func__);
-        if (!pluginModules_[index]->Unload()) {
-            PROFILER_LOG_WARN(LOG_CORE, "%s:unload plugin failed!", __func__);
-        }
-    }
+    StopAndUnloadPlugin(plugin, pluginName);
 
     UnregisterPluginRequest request;
     request.set_request_id(commandPoller_->GetRequestId());
@@ -219,12 +262,15 @@ bool PluginManager::RemovePlugin(const std::string& pluginPath)
         return false;
     }
 
-    auto itPluginModules = pluginModules_.find(index);
-    if (it == pluginIds_.end()) {
-        PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not exist", __func__);
-        return false;
+    {
+        std::lock_guard<std::mutex> lock(modulesMutex_);
+        auto itPluginModules = pluginModules_.find(index);
+        if (itPluginModules == pluginModules_.end()) {
+            PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not exist", __func__);
+            return false;
+        }
+        pluginModules_.erase(itPluginModules);
     }
-    pluginModules_.erase(itPluginModules);
     pluginIds_.erase(it);
     return true;
 }
@@ -236,10 +282,17 @@ bool PluginManager::LoadPlugin(const std::string& pluginName)
     CHECK_TRUE(it != pluginIds_.end(), false, "%s:plugin not exist", __func__);
     uint32_t index = it->second;
 
-    if (!pluginModules_[index]->Load()) {
+    PluginModulePtr plugin;
+    {
+        std::lock_guard<std::mutex> lock(modulesMutex_);
+        auto moduleIter = pluginModules_.find(index);
+        CHECK_TRUE(moduleIter != pluginModules_.end(), false, "%s:plugin not exist", __func__);
+        plugin = moduleIter->second;
+    }
+    if (!plugin->Load()) {
         return false;
     }
-    if (!pluginModules_[index]->BindFunctions()) {
+    if (!plugin->BindFunctions()) {
         return false;
     }
     return true;
@@ -259,11 +312,17 @@ bool PluginManager::UnloadPlugin(const std::string& pluginName)
 bool PluginManager::UnloadPlugin(const uint32_t pluginId)
 {
     PROFILER_LOG_INFO(LOG_CORE, "%s:ready!", __func__);
-    if (pluginModules_.find(pluginId) == pluginModules_.end()) {
-        PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not exist", __func__);
-        return false;
+    PluginModulePtr plugin;
+    {
+        std::lock_guard<std::mutex> lock(modulesMutex_);
+        auto it = pluginModules_.find(pluginId);
+        if (it == pluginModules_.end()) {
+            PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not exist", __func__);
+            return false;
+        }
+        plugin = it->second;
     }
-    if (!pluginModules_[pluginId]->Unload()) {
+    if (!plugin->Unload()) {
         return false;
     }
     return true;
@@ -281,8 +340,18 @@ bool PluginManager::CreatePluginSession(const std::vector<ProfilerPluginConfig>&
         }
 
         PROFILER_LOG_INFO(LOG_CORE, "%s:index = %d, clock = %s", __func__, it->second, config[idx].clock().c_str());
-        pluginModules_[it->second]->SetConfigData(config[idx].config_data());
-        pluginModules_[it->second]->SetClockId(COMMON::GetClockId(config[idx].clock()));
+        PluginModulePtr plugin;
+        {
+            std::lock_guard<std::mutex> lock(modulesMutex_);
+            auto moduleIter = pluginModules_.find(it->second);
+            if (moduleIter == pluginModules_.end()) {
+                PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not find", __func__);
+                return false;
+            }
+            plugin = moduleIter->second;
+        }
+        plugin->SetConfigData(config[idx].config_data());
+        plugin->SetClockId(COMMON::GetClockId(config[idx].clock()));
     }
     return true;
 }
@@ -290,6 +359,7 @@ bool PluginManager::CreatePluginSession(const std::vector<ProfilerPluginConfig>&
 bool PluginManager::DestroyPluginSession(const std::vector<uint32_t>& pluginIds)
 {
     for (uint32_t id : pluginIds) {
+        std::lock_guard<std::mutex> lock(modulesMutex_);
         auto it = pluginModules_.find(id);
         if (it == pluginModules_.end()) {
             PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not find", __func__);
@@ -306,16 +376,20 @@ bool PluginManager::StartPluginSession(const std::vector<uint32_t>& pluginIds,
     size_t idx = 0;
     ProfilerPluginState* status = result.mutable_status();
     for (uint32_t id : pluginIds) {
-        auto it = pluginModules_.find(id);
-        if (it == pluginModules_.end()) {
-            PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not find", __func__);
-            return false;
+        PluginModulePtr plugin;
+        {
+            std::lock_guard<std::mutex> lock(modulesMutex_);
+            auto it = pluginModules_.find(id);
+            if (it == pluginModules_.end()) {
+                PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not find", __func__);
+                return false;
+            }
+            plugin = it->second;
         }
-        auto plugin = pluginModules_[id];
         auto cfgData = plugin->GetConfigData();
         std::string pluginName = "";
         result.set_plugin_id(id);
-        pluginModules_[id]->GetPluginName(pluginName);
+        plugin->GetPluginName(pluginName);
         status->set_version(COMMON::STATE_VERSION);
         status->set_name(pluginName);
         if (!plugin->StartSession(reinterpret_cast<const uint8_t*>(cfgData.c_str()), cfgData.size())) {
@@ -379,12 +453,18 @@ bool PluginManager::StopPluginSession(const std::vector<uint32_t>& pluginIds)
 {
     PROFILER_LOG_INFO(LOG_CORE, "%s:ready!", __func__);
     for (uint32_t id : pluginIds) {
-        if (pluginModules_.find(id) == pluginModules_.end()) {
-            PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not find", __func__);
-            return false;
+        PluginModulePtr plugin;
+        {
+            std::lock_guard<std::mutex> lock(modulesMutex_);
+            auto it = pluginModules_.find(id);
+            if (it == pluginModules_.end()) {
+                PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not find", __func__);
+                return false;
+            }
+            plugin = it->second;
         }
-        if (pluginModules_[id]->GetSampleMode() == PluginModule::SampleMode::POLLING ||
-            pluginModules_[id]->GetSampleMode() == PluginModule::SampleMode::STREAMING) {
+        if (plugin->GetSampleMode() == PluginModule::SampleMode::POLLING ||
+            plugin->GetSampleMode() == PluginModule::SampleMode::STREAMING) {
             for (const auto& it : pluginIds_) {
                 if (it.second == id) {
                     PROFILER_LOG_DEBUG(LOG_CORE, "%s:find plugin name = %s", __func__, it.first.c_str());
@@ -392,7 +472,7 @@ bool PluginManager::StopPluginSession(const std::vector<uint32_t>& pluginIds)
                 }
             }
         }
-        if (!pluginModules_[id]->StopSession()) {
+        if (!plugin->StopSession()) {
             return false;
         }
     }
@@ -421,9 +501,15 @@ bool PluginManager::ReportPluginBasicData(const std::vector<uint32_t>& pluginIds
 {
     PROFILER_LOG_INFO(LOG_CORE, "%s:ready!", __func__);
     for (uint32_t id : pluginIds) {
-        CHECK_TRUE(pluginModules_.find(id) != pluginModules_.end(), false, "%s:plugin not find", __func__);
+        PluginModulePtr plugin;
+        {
+            std::lock_guard<std::mutex> lock(modulesMutex_);
+            auto it = pluginModules_.find(id);
+            CHECK_TRUE(it != pluginModules_.end(), false, "%s:plugin not find", __func__);
+            plugin = it->second;
+        }
         // notify plugin to report basic data
-        CHECK_TRUE(pluginModules_[id]->ReportBasicData(), false, "%s:report basic data failed", __func__);
+        CHECK_TRUE(plugin->ReportBasicData(), false, "%s:report basic data failed", __func__);
     }
     return true;
 }
@@ -455,21 +541,29 @@ bool PluginManager::PullResult(uint32_t pluginId, bool isProtobufSerialize)
     uint32_t size = 0;
     std::string name = "";
     std::string version = "";
-    auto it = pluginModules_.find(pluginId);
-    if (it == pluginModules_.end()) {
-        PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not find", __func__);
-        return false;
+    PluginModulePtr plugin;
+    {
+        std::lock_guard<std::mutex> lock(modulesMutex_);
+        auto it = pluginModules_.find(pluginId);
+        if (it == pluginModules_.end()) {
+            PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not find", __func__);
+            return false;
+        }
+        plugin = it->second;
     }
-    pluginModules_[pluginId]->GetBufferSizeHint(size);
-    pluginModules_[pluginId]->GetPluginName(name);
-    pluginModules_[pluginId]->GetPluginVersion(version);
+    PluginModuleGuard guard(plugin);
+    CHECK_TRUE(guard.IsValid(), false, "%s:plugin %u is unloading", __func__, pluginId);
+
+    plugin->GetBufferSizeHint(size);
+    plugin->GetPluginName(name);
+    plugin->GetPluginVersion(version);
     std::string pluginName = name;
     int32_t length = 0;
     if (isProtobufSerialize) {
         std::unique_ptr<uint8_t[]> buffer = std::make_unique<uint8_t[]>(size);
         CHECK_NOTNULL(buffer, false, "%s:buffer new failed!", __func__);
 
-        length = it->second->ReportResult(buffer.get(), size);
+        length = plugin->ReportResult(buffer.get(), size);
         if (length > 0) {
             ProfilerPluginData pluginData;
             pluginData.set_name(name);
@@ -478,21 +572,21 @@ bool PluginManager::PullResult(uint32_t pluginId, bool isProtobufSerialize)
             pluginData.set_data(buffer.get(), length);
 
             struct timespec ts;
-            clockid_t clockId = pluginModules_[pluginId]->GetClockId();
+            clockid_t clockId = plugin->GetClockId();
             clock_gettime(clockId, &ts);
 
             pluginData.set_clock_id(static_cast<ProfilerPluginData_ClockId>(clockId));
             pluginData.set_tv_sec(ts.tv_sec);
             pluginData.set_tv_nsec(ts.tv_nsec);
 
-            auto writer = std::static_pointer_cast<BufferWriter>(pluginModules_[pluginId]->GetWriter());
+            auto writer = std::static_pointer_cast<BufferWriter>(plugin->GetWriter());
             CHECK_NOTNULL(writer, false, "PullResult GetWriter nullptr");
 
             writer->WriteMessage(pluginData, name);
             writer->Flush();
         }
     } else {
-        auto writer = std::static_pointer_cast<BufferWriter>(pluginModules_[pluginId]->GetWriter());
+        auto writer = std::static_pointer_cast<BufferWriter>(plugin->GetWriter());
         CHECK_NOTNULL(writer, false, "PullResult GetWriter nullptr");
         auto writeCtx = writer->GetCtx();
         CHECK_NOTNULL(writeCtx, false, "PullResult GetCtx nullptr");
@@ -502,13 +596,13 @@ bool PluginManager::PullResult(uint32_t pluginId, bool isProtobufSerialize)
         pluginData.set_version(version);
         pluginData.set_status(0);
 
-        auto callbackFunc = it->second->ReportResultOptimize();
+        auto callbackFunc = plugin->ReportResultOptimize();
         if (callbackFunc != nullptr) {
             pluginData.set_data(callbackFunc);
         }
 
         struct timespec ts;
-        clockid_t clockId = pluginModules_[pluginId]->GetClockId();
+        clockid_t clockId = plugin->GetClockId();
         clock_gettime(clockId, &ts);
 
         pluginData.set_clock_id(static_cast<ProfilerPluginData_ClockId>(clockId));
@@ -546,9 +640,19 @@ bool PluginManager::CreateWriter(std::string pluginName, uint32_t bufferSize, in
 
     if (bufferSize > 0) {
         PROFILER_LOG_DEBUG(LOG_CORE, "%s:%s Use ShareMemory %d", __func__, pluginName.c_str(), bufferSize);
+        PluginModulePtr plugin;
+        {
+            std::lock_guard<std::mutex> lock(modulesMutex_);
+            auto moduleIter = pluginModules_.find(index);
+            if (moduleIter == pluginModules_.end()) {
+                PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not exist", __func__);
+                return false;
+            }
+            plugin = moduleIter->second;
+        }
         std::string pluginVersion = "";
-        pluginModules_[index]->GetPluginVersion(pluginVersion);
-        pluginModules_[index]->RegisterWriter(std::make_shared<BufferWriter>
+        plugin->GetPluginVersion(pluginVersion);
+        plugin->RegisterWriter(std::make_shared<BufferWriter>
             (pluginName, pluginVersion, bufferSize, smbFd, eventFd, index), isProtobufSerialize);
     } else {
         PROFILER_LOG_ERROR(LOG_CORE, "%s:no shared memory buffer allocated!", __func__);
@@ -561,18 +665,26 @@ bool PluginManager::PullState(uint32_t pluginId)
 {
     uint32_t size = 0;
     std::string name = "";
-    auto it = pluginModules_.find(pluginId);
-    if (it == pluginModules_.end()) {
-        PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not find", __func__);
-        return false;
+    PluginModulePtr plugin;
+    {
+        std::lock_guard<std::mutex> lock(modulesMutex_);
+        auto it = pluginModules_.find(pluginId);
+        if (it == pluginModules_.end()) {
+            PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not find", __func__);
+            return false;
+        }
+        plugin = it->second;
     }
-    pluginModules_[pluginId]->GetBufferSizeHint(size);
-    pluginModules_[pluginId]->GetPluginName(name);
+    PluginModuleGuard guard(plugin);
+    CHECK_TRUE(guard.IsValid(), false, "%s:plugin %u is unloading", __func__, pluginId);
+
+    plugin->GetBufferSizeHint(size);
+    plugin->GetPluginName(name);
     std::string pluginName = name;
     CHECK_TRUE(size > 0, false, "PullState failed! size is 0");
     std::unique_ptr<uint8_t[]> buffer = std::make_unique<uint8_t[]>(size);
     CHECK_NOTNULL(buffer, false, "%s:buffer new failed!", __func__);
-    if ((loadedPlugins_.find(pluginName) == loadedPlugins_.end()) && it->second->CheckDataReady()) {
+    if ((loadedPlugins_.find(pluginName) == loadedPlugins_.end()) && plugin->CheckDataReady()) {
         ProfilerPluginState pluginState;
         pluginState.set_version(COMMON::STATE_VERSION);
         pluginState.set_event_detail("Report data success: " + pluginName);
@@ -588,11 +700,17 @@ bool PluginManager::PullState(uint32_t pluginId)
 
 bool PluginManager::ResetWriter(uint32_t pluginId)
 {
-    if (pluginModules_.find(pluginId) == pluginModules_.end()) {
-        PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not exist", __func__);
-        return false;
+    PluginModulePtr plugin;
+    {
+        std::lock_guard<std::mutex> lock(modulesMutex_);
+        auto it = pluginModules_.find(pluginId);
+        if (it == pluginModules_.end()) {
+            PROFILER_LOG_DEBUG(LOG_CORE, "%s:plugin not exist", __func__);
+            return false;
+        }
+        plugin = it->second;
     }
     PROFILER_LOG_DEBUG(LOG_CORE, "%s:resetWriter %u", __func__, pluginId);
-    pluginModules_[pluginId]->RegisterWriter(nullptr);
+    plugin->RegisterWriter(nullptr);
     return true;
 }

@@ -31,7 +31,7 @@ namespace HookGuard {
 
 bool IsReady()
 {
-    return g_hookReady.load();
+    return g_hookReady.load() && !g_disableHook.load(std::memory_order_acquire);
 }
 
 bool IsPidChanged()

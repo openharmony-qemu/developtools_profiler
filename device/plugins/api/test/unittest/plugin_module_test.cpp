@@ -190,13 +190,14 @@ HWTEST_F(PluginModuleTest, ReportResultOptimize, TestSize.Level1)
     EXPECT_NE(plugin->ReportResultOptimize(), nullptr);
     plugin->first_ = false;
     EXPECT_NE(plugin->ReportResultOptimize(), nullptr);
-    plugin->structPtr_->callbacks->onPluginSessionStart = nullptr;
+    PluginModuleStruct* structPtr = plugin->structPtr_.load();
+    structPtr->callbacks->onPluginSessionStart = nullptr;
     EXPECT_FALSE(plugin->BindFunctions());
-    plugin->structPtr_->callbacks->onPluginSessionStop  = nullptr;
+    structPtr->callbacks->onPluginSessionStop  = nullptr;
     EXPECT_FALSE(plugin->BindFunctions());
-    plugin->structPtr_->callbacks = nullptr;
+    structPtr->callbacks = nullptr;
     EXPECT_FALSE(plugin->BindFunctions());
-    plugin->structPtr_ = nullptr;
+    plugin->structPtr_.store(nullptr);
     EXPECT_EQ(plugin->ReportResultOptimize(), nullptr);
 }
 

@@ -19,6 +19,7 @@
 #include <map>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -70,6 +71,8 @@ public:
     void SetNetworkProfilerStopCallback(std::function<void()> callback);
 
 private:
+    bool StopAndUnloadPlugin(const PluginModulePtr& plugin, const std::string& pluginName);
+    mutable std::mutex modulesMutex_;
     std::map<uint32_t, std::shared_ptr<PluginModule>> pluginModules_;
     std::map<std::string, uint32_t> pluginIds_; // pluginName maps to pluginId
     std::unordered_set<std::string> loadedPlugins_;

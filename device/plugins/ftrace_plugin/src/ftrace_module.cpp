@@ -80,6 +80,10 @@ static int TracePluginStopSession()
 
 static bool TraceReportState()
 {
+    std::unique_lock<std::mutex> lock(g_mutex);
+    if (g_mainController == nullptr) {
+        return false;
+    }
     return g_mainController->IsDataReady();
 }
 

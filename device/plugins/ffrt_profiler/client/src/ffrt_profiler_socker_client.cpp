@@ -15,6 +15,7 @@
 
 #include "ffrt_profiler_socker_client.h"
 
+#include <memory>
 #include "ffrt_profiler_common.h"
 #include "ffrt_profiler.h"
 #include "logging.h"
@@ -38,11 +39,12 @@ FfrtProfilerSocketClient::FfrtProfilerSocketClient(int pid, FfrtProfiler* profil
 
 FfrtProfilerSocketClient::~FfrtProfilerSocketClient()
 {
-    if (writer_) {
-        writer_->Flush();
+    auto writer = std::atomic_load(&writer_);
+    if (writer) {
+        writer->Flush();
     }
     unixSocketClient_ = nullptr;
-    writer_ = nullptr;
+    std::atomic_store(&writer_, std::shared_ptr<FfrtProfilerWriter>());
 }
 
 bool FfrtProfilerSocketClient::Connect(const std::string addrname)
@@ -77,7 +79,8 @@ bool FfrtProfilerSocketClient::ProtocolProc(SocketContext &context, uint32_t pnu
         flushInterval_, block_, config->clock);
 
     std::string smbName = "ffrtProfilerSmb_" + std::to_string(pid_);
-    writer_ = std::make_shared<FfrtProfilerWriter>(smbName, config->shmSize, smbFd_, eventFd_, config->block);
+    std::atomic_store(&writer_,
+        std::make_shared<FfrtProfilerWriter>(smbName, config->shmSize, smbFd_, eventFd_, config->block));
     profiler_->SetEnableFlag(true);
     return true;
 }
@@ -85,7 +88,8 @@ bool FfrtProfilerSocketClient::ProtocolProc(SocketContext &context, uint32_t pnu
 bool FfrtProfilerSocketClient::SendFfrtProfilerData(const void* data, size_t size, const void* payload,
     size_t payloadSize)
 {
-    if (writer_ == nullptr || unixSocketClient_ == nullptr || g_disableHook) {
+    auto writer = std::atomic_load(&writer_);
+    if (writer == nullptr || unixSocketClient_ == nullptr || g_disableHook) {
         return false;
     } else if (unixSocketClient_->GetClientState() == CLIENT_STAT_THREAD_EXITED) {
         DisableHook();
@@ -96,7 +100,7 @@ bool FfrtProfilerSocketClient::SendFfrtProfilerData(const void* data, size_t siz
         PROFILER_LOG_ERROR(LOG_CORE, "payloadSize exceeds the maximum of %d bytes", FILTER_SIZE);
         return false;
     }
-    bool ret = writer_->WriteWithPayloadTimeout(
+    bool ret = writer->WriteWithPayloadTimeout(
         data,
         size,
         payload,
@@ -107,17 +111,18 @@ bool FfrtProfilerSocketClient::SendFfrtProfilerData(const void* data, size_t siz
         return false;
     }
     if (++g_flushCount % flushInterval_ == 0) {
-        writer_->Flush();
+        writer->Flush();
     }
     return true;
 }
 
 void FfrtProfilerSocketClient::Flush()
 {
-    if (writer_ == nullptr || unixSocketClient_ == nullptr) {
+    auto writer = std::atomic_load(&writer_);
+    if (writer == nullptr || unixSocketClient_ == nullptr) {
         return;
     }
-    writer_->Flush();
+    writer->Flush();
 }
 
 void FfrtProfilerSocketClient::DisableHook()

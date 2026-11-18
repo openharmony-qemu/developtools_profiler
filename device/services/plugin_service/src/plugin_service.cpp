@@ -17,6 +17,7 @@
 
 #include <cinttypes>
 #include <fcntl.h>
+#include <memory>
 #include <sys/wait.h>
 #include <unistd.h>
 #include "common.h"
@@ -197,13 +198,13 @@ bool PluginService::CreatePluginSession(const ProfilerPluginConfig& pluginConfig
         PROFILER_LOG_ERROR(LOG_CORE, "%s hiprofiler_plugin process is off line!", __func__);
         return false;
     }
-    pluginCtx->shareMemoryBlock = smb;
-    pluginCtx->eventNotifier = notifier;
+    std::atomic_store(&pluginCtx->shareMemoryBlock, smb);
+    std::atomic_store(&pluginCtx->eventNotifier, notifier);
     pluginCtx->profilerPluginState.set_state(ProfilerPluginState::LOADED);
     pluginServiceImpl_->PushCommand(*pluginCtx->context, cmd);
     pluginCtx->context->SendFileDescriptor(smb->GetfileDescriptor());
     pluginCtx->context->SendFileDescriptor(notifier->GetFd());
-    
+
     auto configIter = profilerSessionConfigs_.find(pluginName);
     if (configIter == profilerSessionConfigs_.end()) {
         PROFILER_LOG_ERROR(LOG_CORE, "profiler session config not set fot plugin name: %s", pluginName.c_str());
@@ -234,7 +235,7 @@ bool PluginService::CreatePluginSession(const ProfilerPluginConfig& pluginConfig
 
     pluginCtx->profilerDataRepeater = dataRepeater;
     pluginCtx->profilerStateRepeater = stateRepeater;
-    pluginCtx->shareMemoryBlock = nullptr;
+    std::atomic_store(&pluginCtx->shareMemoryBlock, std::shared_ptr<ShareMemoryBlock>());
 
     auto cmd = pluginCommandBuilder_->BuildCreateSessionCmd(pluginConfig, 0);
     CHECK_TRUE(cmd != nullptr, false, "CreatePluginSession BuildCreateSessionCmd FAIL %s", pluginName.c_str());
@@ -320,17 +321,18 @@ bool PluginService::DestroyPluginSession(const std::string& pluginName)
 
     auto cmd = pluginCommandBuilder_->BuildDestroySessionCmd(pluginId);
     CHECK_TRUE(cmd != nullptr, false, "DestroyPluginSession BuildDestroySessionCmd FAIL %s", pluginName.c_str());
-    
+
     if (profilerSessionConfigs_.find(pluginName) != profilerSessionConfigs_.end()) {
         profilerSessionConfigs_.erase(profilerSessionConfigs_.find(pluginName));
     }
-    if (pluginCtx->shareMemoryBlock) {
+    if (std::atomic_load(&pluginCtx->shareMemoryBlock)) {
         ShareMemoryAllocator::GetInstance().ReleaseMemoryBlockLocal(pluginName);
     }
 
-    if (pluginCtx->eventNotifier) {
-        eventPoller_->RemoveFileDescriptor(pluginCtx->eventNotifier->GetFd());
-        pluginCtx->eventNotifier = nullptr;
+    auto notifier = std::atomic_load(&pluginCtx->eventNotifier);
+    if (notifier) {
+        eventPoller_->RemoveFileDescriptor(notifier->GetFd());
+        std::atomic_store(&pluginCtx->eventNotifier, std::shared_ptr<EventNotifier>());
     }
     CHECK_TRUE(pluginServiceImpl_->SendHeartBeat(*pluginCtx->context), false,
                "%s hiprofiler_plugin process is off line!", __func__);
@@ -364,14 +366,15 @@ bool PluginService::RemovePluginSessionCtx(const std::string& pluginName)
     PluginContextPtr pluginCtx = GetPluginContext(pluginName).second;
     CHECK_NOTNULL(pluginCtx, false, "get PluginContext failed!");
 
-    if (pluginCtx->shareMemoryBlock) {
+    if (std::atomic_load(&pluginCtx->shareMemoryBlock)) {
         ShareMemoryAllocator::GetInstance().ReleaseMemoryBlockLocal(pluginName);
-        pluginCtx->shareMemoryBlock = nullptr;
+        std::atomic_store(&pluginCtx->shareMemoryBlock, std::shared_ptr<ShareMemoryBlock>());
     }
 
-    if (pluginCtx->eventNotifier) {
-        eventPoller_->RemoveFileDescriptor(pluginCtx->eventNotifier->GetFd());
-        pluginCtx->eventNotifier = nullptr;
+    auto notifier = std::atomic_load(&pluginCtx->eventNotifier);
+    if (notifier) {
+        eventPoller_->RemoveFileDescriptor(notifier->GetFd());
+        std::atomic_store(&pluginCtx->eventNotifier, std::shared_ptr<EventNotifier>());
     }
 
     pluginCtx->profilerPluginState.set_state(ProfilerPluginState::INITED);
@@ -497,18 +500,21 @@ bool PluginService::RemovePluginInfo(const PluginInfo& pluginInfo)
 
 void PluginService::ReadShareMemoryOffline(PluginContext& context)
 {
-    CHECK_NOTNULL(context.shareMemoryBlock, NO_RETVAL, "smb of %s is null!", context.path.c_str());
-    CHECK_NOTNULL(traceWriter_, NO_RETVAL, "traceWriter_ is null!");
-    if (context.eventNotifier) {
-        context.eventNotifier->Take();
+    auto smb = std::atomic_load(&context.shareMemoryBlock);
+    auto notifier = std::atomic_load(&context.eventNotifier);
+    auto traceWriter = std::atomic_load(&traceWriter_);
+    CHECK_NOTNULL(smb, NO_RETVAL, "smb of %s is null!", context.path.c_str());
+    CHECK_NOTNULL(traceWriter, NO_RETVAL, "traceWriter_ is null!");
+    if (notifier) {
+        notifier->Take();
     }
 
     uint32_t stopTakeDataSize = 0;
     while (true) {
         int retval = 0;
-        bool ret = context.shareMemoryBlock->TakeData([&](const int8_t data[], uint32_t size) -> bool {
+        bool ret = smb->TakeData([&](const int8_t data[], uint32_t size) -> bool {
             CHECK_NOTNULL(data, false, "memory block data is null!");
-            retval = traceWriter_->Write(data, size);
+            retval = traceWriter->Write(data, size);
             CHECK_TRUE(retval != -1, false, "need to splite file");
             CHECK_TRUE(retval > 0, false, "write %d bytes failed!", size);
             return true;
@@ -520,34 +526,36 @@ void PluginService::ReadShareMemoryOffline(PluginContext& context)
             break;
         }
 
-        dataFlushSize_ += static_cast<uint32_t>(retval);
+        dataFlushSize_.fetch_add(static_cast<uint32_t>(retval), std::memory_order_relaxed);
         stopTakeDataSize += static_cast<uint32_t>(retval);
         if (stopTakeDataSize > STOP_BASELINE) {
             break;
-        } else if (dataFlushSize_ > FLUSH_BASELINE) {
-            traceWriter_->Flush();
-            traceWriter_->Finish();
-            dataFlushSize_ = 0;
+        } else if (dataFlushSize_.load(std::memory_order_relaxed) > FLUSH_BASELINE) {
+            traceWriter->Flush();
+            traceWriter->Finish();
+            dataFlushSize_.store(0, std::memory_order_relaxed);
         }
 
         if (!ret) { // no data to read
             break;
         }
     }
-    traceWriter_->Flush();
-    traceWriter_->Finish();
+    traceWriter->Flush();
+    traceWriter->Finish();
 }
 
 void PluginService::ReadShareMemoryOnline(PluginContext& context)
 {
-    CHECK_NOTNULL(context.shareMemoryBlock, NO_RETVAL, "smb of %s is null!", context.path.c_str());
-    if (context.eventNotifier) {
-        context.eventNotifier->Take();
+    auto smb = std::atomic_load(&context.shareMemoryBlock);
+    auto notifier = std::atomic_load(&context.eventNotifier);
+    CHECK_NOTNULL(smb, NO_RETVAL, "smb of %s is null!", context.path.c_str());
+    if (notifier) {
+        notifier->Take();
     }
 
     while (true) {
         auto pluginData = std::make_shared<ProfilerPluginData>();
-        bool ret = context.shareMemoryBlock->TakeData([&](const int8_t data[], uint32_t size) -> bool {
+        bool ret = smb->TakeData([&](const int8_t data[], uint32_t size) -> bool {
             int retval = pluginData->ParseFromArray(reinterpret_cast<const char*>(data), size);
             CHECK_TRUE(retval, false, "parse %d bytes failed!", size);
             return true;
@@ -563,12 +571,14 @@ void PluginService::ReadShareMemoryOnline(PluginContext& context)
 
 void PluginService::FlushShareMemory(PluginContext& context)
 {
-    CHECK_NOTNULL(context.shareMemoryBlock, NO_RETVAL, "smb of %s is null!", context.path.c_str());
-    CHECK_NOTNULL(traceWriter_, NO_RETVAL, "traceWriter_ is null!");
+    auto smb = std::atomic_load(&context.shareMemoryBlock);
+    auto traceWriter = std::atomic_load(&traceWriter_);
+    CHECK_NOTNULL(smb, NO_RETVAL, "smb of %s is null!", context.path.c_str());
+    CHECK_NOTNULL(traceWriter, NO_RETVAL, "traceWriter_ is null!");
 
     while (true) {
-        bool ret = context.shareMemoryBlock->TakeData([&](const int8_t data[], uint32_t size) -> bool {
-            int retval = traceWriter_->Write(data, size);
+        bool ret = smb->TakeData([&](const int8_t data[], uint32_t size) -> bool {
+            int retval = traceWriter->Write(data, size);
             CHECK_TRUE(retval > 0, false, "write %d bytes failed!", size);
             return true;
         }, isProtobufSerialize_);
@@ -576,7 +586,7 @@ void PluginService::FlushShareMemory(PluginContext& context)
             break;
         }
     }
-    traceWriter_->Finish();
+    traceWriter->Finish();
 }
 
 void PluginService::FlushAllData(const std::string& pluginName)
@@ -688,5 +698,5 @@ void PluginService::SendErrorMsg(std::shared_ptr<ProfilerDataRepeater<ProfilerPl
 
 void PluginService::SetTraceWriter(const TraceFileWriterPtr& traceWriter)
 {
-    traceWriter_ = traceWriter;
+    std::atomic_store(&traceWriter_, traceWriter);
 }
