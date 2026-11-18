@@ -17,6 +17,7 @@
 #include "config_mgr/htrace_config_mgr.h"
 #include "config.h"
 #include "utils/logger.h"
+#include "utils/string_utils.h"
 #include "utils/terminal_style.h"
 #include "utils/timer.h"
 #include <algorithm>
@@ -34,7 +35,6 @@ constexpr int UID_SHIFT_BITS = 32;
 constexpr int PERCENT_SCALE = 100;
 constexpr int MIN_PAIR_SYMBOLS = 2;
 constexpr double PERCENT_PRECISION_SCALE = 10000.0;
-constexpr int HEX_BUF_SIZE = 32;
 
 // ===== N 轨 section 构造（HtraceRow 是 variant，构造时按同质轨装箱）=====
 static HtraceSection MakeSymbolSection(std::vector<TopSymbolInfo> syms, const char* key = "", const char* label = "")
@@ -789,12 +789,7 @@ static void ResolveTopSymbolMeta(const SymbolData& s,
     ts.libs = {libStr};
     // Resolve lib_offset from stored vaddr
     if (!s.vaddrNull) {
-        char buf[HEX_BUF_SIZE];
-        int ret = snprintf(buf, sizeof(buf), "0x%llx", static_cast<unsigned long long>(s.vaddr));
-        if (ret < 0) {
-            buf[0] = '\0';
-        }
-        ts.libOffset = buf;
+        ts.libOffset = FormatHexAddr(s.vaddr);
     } else {
         ts.libOffset = "";
     }

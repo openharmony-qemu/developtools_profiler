@@ -20,6 +20,7 @@
 #include <memory>
 
 #include "shared/htrace_model/htrace_data.h"
+#include "utils/string_utils.h"
 #include "nlohmann/json.hpp"
 using json = nlohmann::ordered_json;
 
@@ -109,9 +110,7 @@ inline std::string ResolveOffsetStr(uint64_t vaddr, bool vaddrNull)
     if (vaddrNull) {
         return "";
     }
-    char buf[32];
-    static_cast<void>(snprintf(buf, sizeof(buf), "0x%llx", static_cast<unsigned long long>(vaddr)));
-    return buf;
+    return FormatHexAddr(vaddr);
 }
 
 } // namespace mem_analyzer

@@ -165,8 +165,11 @@ add_executable(mem-analyzer ${SOURCES})
 
 # ── Compiler flags ────────────────────────────────────────────
 if(MSVC)
+    # NOMINMAX: windows.h defines max/min macros that break std::max/std::min
+    # calls (error C2589). Disable the macros project-wide.
     target_compile_definitions(mem-analyzer PRIVATE
-        CRT_SECURE_NO_WARNINGS
+        _CRT_SECURE_NO_WARNINGS
+        NOMINMAX
         SQLITE_THREADSAFE=0
         SQLITE_OMIT_LOAD_EXTENSION)
     target_compile_options(mem-analyzer PRIVATE /utf-8)

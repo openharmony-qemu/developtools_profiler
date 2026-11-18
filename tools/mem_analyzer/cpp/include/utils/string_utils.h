@@ -14,9 +14,22 @@
  */
 #pragma once
 #include <cctype>
+#include <cstdint>
+#include <sstream>
 #include <string>
 
 namespace mem_analyzer {
+
+/**
+ * 将 64 位整数格式化为 "0x1a2b" 形式的十六进制地址字符串（小写、无前导零），
+ * 输出与原 "0x%llx" 格式化写法一致。使用流对象实现，不使用非安全函数。
+ */
+inline std::string FormatHexAddr(uint64_t v)
+{
+    std::ostringstream oss;
+    oss << "0x" << std::hex << v;
+    return oss.str();
+}
 
 /**
  * 判断字符串是否全为数字（非空且每个字符都是 0-9）。

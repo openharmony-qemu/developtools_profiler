@@ -13,12 +13,9 @@
  * limitations under the License.
  */
 #include "shared/htrace_model/htrace_data.h"
+#include "utils/string_utils.h"
 
 namespace mem_analyzer {
-
-namespace {
-constexpr int HEX_BUF_SIZE = 32;
-}
 
 // ============================================================================
 //  HtraceEventType name/enum conversion
@@ -112,10 +109,7 @@ ResolvedStackFrame CompressedStackFrame::Resolve(const DataDict& dict) const
 
     // Build library offset string
     if (!vaddrNull) {
-        char buf[HEX_BUF_SIZE];
-        int ret = snprintf(buf, sizeof(buf), "0x%llx", static_cast<unsigned long long>(vaddr));
-        if (ret < 0) buf[0] = '\0';
-        r.libOffset = buf;
+        r.libOffset = FormatHexAddr(vaddr);
     }
 
     // Resolve build ID
