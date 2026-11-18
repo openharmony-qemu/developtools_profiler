@@ -137,7 +137,7 @@ static std::string ResolveExecPath(const std::string &cmd)
     return "";
 }
 
-static void PrepareChildStdio(int pipefd[2])
+static void PrepareChildStdio(int (&pipefd)[UI_INDEX_2])
 {
     close(pipefd[0]);
     int maxFd = static_cast<int>(sysconf(_SC_OPEN_MAX));
