@@ -16,6 +16,7 @@
 #ifndef PLUGIN_MODULE_H
 #define PLUGIN_MODULE_H
 
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <string>
@@ -78,15 +79,18 @@ public:
     void SetClockId(clockid_t clockId);
     clockid_t GetClockId() const;
     bool CheckDataReady();
+    bool TryAcquire();
+    void Release();
 
 private:
-    void* handle_;
+    std::atomic<void*> handle_ {nullptr};
     bool running_;
     std::string path_;
     std::string pluginName_;
     std::string configData_;
     clockid_t clockId_ = CLOCK_REALTIME;
-    PluginModuleStruct* structPtr_;
+    std::atomic<PluginModuleStruct*> structPtr_ {nullptr};
+    std::atomic<int> callbackRef_ {0};
     std::shared_ptr<WriterAdapter> writerAdapter_;
     std::chrono::steady_clock::time_point lastTime_;
     bool first_ = true;

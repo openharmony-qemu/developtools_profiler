@@ -50,6 +50,10 @@ static int HidumpRegisterWriterStruct(WriterStruct* writer)
 
 static bool HidumpReportState()
 {
+    std::lock_guard<std::mutex> guard(g_taskMutex);
+    if (g_plugin == nullptr) {
+        return false;
+    }
     return g_plugin->IsDataReady();
 }
 

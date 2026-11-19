@@ -137,7 +137,7 @@ private:
     PluginSessionManagerPtr pluginSessionManager_;
     std::map<std::string, std::shared_ptr<ProfilerSessionConfig>> profilerSessionConfigs_;
     TraceFileWriterPtr traceWriter_ = nullptr;
-    uint32_t dataFlushSize_ = 0;
+    std::atomic<uint32_t> dataFlushSize_ = 0;
     bool isProtobufSerialize_ = true;
     uint32_t activeSessionCount_ = 0;
     bool isPollerStarted_ = false;

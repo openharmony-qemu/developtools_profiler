@@ -220,10 +220,11 @@ HWTEST_F(PluginManagerTest, PluginStreamMode, TestSize.Level1)
 HWTEST_F(PluginManagerTest, GetSampleMode, TestSize.Level1)
 {
     PluginModule pluginModule;
-    if (pluginModule.structPtr_ && pluginModule.structPtr_->callbacks) {
-        if (pluginModule.structPtr_->callbacks->onPluginReportResult != nullptr) {
+    PluginModuleStruct* structPtr = pluginModule.structPtr_.load();
+    if (structPtr && structPtr->callbacks) {
+        if (structPtr->callbacks->onPluginReportResult != nullptr) {
             EXPECT_EQ(pluginModule.GetSampleMode(), PluginModule::SampleMode::POLLING);
-        } else if (pluginModule.structPtr_->callbacks->onRegisterWriterStruct != nullptr) {
+        } else if (structPtr->callbacks->onRegisterWriterStruct != nullptr) {
             EXPECT_EQ(pluginModule.GetSampleMode(), PluginModule::SampleMode::STREAMING);
         }
     }

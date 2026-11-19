@@ -56,7 +56,7 @@ private:
     void GetThreadName(const char* src);
 
 private:
-    static NetworkProfiler* instance_;
+    static std::atomic<NetworkProfiler*> instance_;
     int32_t clockType_{0};
     bool isDeveloperMode_{false};
 };

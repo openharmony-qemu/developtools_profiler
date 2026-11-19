@@ -17,6 +17,7 @@
 
 #include <charconv>
 #include <fstream>
+#include <memory>
 #include <unistd.h>
 #include <sched.h>
 #include <sys/prctl.h>
@@ -24,7 +25,7 @@
 #include "logging.h"
 
 namespace {
-CachedHandle g_cachedHandle;
+std::atomic<uintptr_t> g_cachedHandle{0};
 #define EXPECTANTLY(exp) (__builtin_expect(!!(exp), true))
 #define UNEXPECTANTLY(exp) (__builtin_expect(!!(exp), false))
 
@@ -35,17 +36,20 @@ constexpr size_t ALIGNED_MASK = 7;
 } // namespace
 
 namespace OHOS::Developtools::Profiler {
-FfrtProfiler* FfrtProfiler::instance_ = nullptr;
+std::atomic<FfrtProfiler*> FfrtProfiler::instance_ {nullptr};
 
 FfrtProfiler* FfrtProfiler::GetInstance()
 {
-    if (instance_ == nullptr) {
+    FfrtProfiler* instance = instance_.load(std::memory_order_acquire);
+    if (UNEXPECTANTLY(instance == nullptr)) {
         std::unique_lock<std::mutex> lock(g_mtx);
-        if (instance_ == nullptr) {
-            instance_ = new (std::nothrow) FfrtProfiler();
+        instance = instance_.load(std::memory_order_relaxed);
+        if (instance == nullptr) {
+            instance = new (std::nothrow) FfrtProfiler();
+            instance_.store(instance, std::memory_order_release);
         }
     }
-    return instance_;
+    return instance;
 }
 
 FfrtProfiler::FfrtProfiler()
@@ -64,14 +68,17 @@ bool FfrtProfiler::IsProfilerEnabled()
 
 void FfrtProfiler::CheckFfrtProfilerParam()
 {
-    if (UNEXPECTANTLY(g_cachedHandle == nullptr)) {
+    CachedHandle handle = reinterpret_cast<CachedHandle>(g_cachedHandle.load(std::memory_order_acquire));
+    if (UNEXPECTANTLY(handle == nullptr)) {
         std::unique_lock<std::mutex> lock(g_mtx);
-        if (g_cachedHandle == nullptr) {
-            g_cachedHandle = CachedParameterCreate(PARAM_KAY.c_str(), "");
+        handle = reinterpret_cast<CachedHandle>(g_cachedHandle.load(std::memory_order_relaxed));
+        if (handle == nullptr) {
+            handle = CachedParameterCreate(PARAM_KAY.c_str(), "");
+            g_cachedHandle.store(reinterpret_cast<uintptr_t>(handle), std::memory_order_release);
         }
     }
     int changed = 0;
-    const char *paramValue = CachedParameterGetChanged(g_cachedHandle, &changed);
+    const char *paramValue = CachedParameterGetChanged(handle, &changed);
     std::call_once(g_flag, [&]() { changed = 1; });
 
     if (UNEXPECTANTLY(changed == 1) && paramValue != nullptr) {
@@ -96,8 +103,9 @@ void FfrtProfiler::Enable()
     if (enable_) {
         return;
     }
-    socketClent_ = std::make_shared<FfrtProfilerSocketClient>(pid_, this, nullptr);
-    if (!socketClent_->ClientConnectState()) {
+    auto client = std::make_shared<FfrtProfilerSocketClient>(pid_, this, nullptr);
+    std::atomic_store(&socketClent_, client);
+    if (!client->ClientConnectState()) {
         PROFILER_LOG_ERROR(LOG_CORE, "ffrt profiler start failed");
         return;
     }
@@ -110,7 +118,7 @@ void FfrtProfiler::Disable()
         return;
     }
     PROFILER_LOG_DEBUG(LOG_CORE, "ffrt profiler clent stop, pid: %d, processName: %s", pid_, processName_.c_str());
-    socketClent_ = nullptr;
+    std::atomic_store(&socketClent_, std::shared_ptr<FfrtProfilerSocketClient>());
     enable_ = false;
 }
 
@@ -157,8 +165,7 @@ void FfrtProfiler::FfrtProfilerSendData(const void* src, size_t size, const char
     if (EXPECTANTLY((!enable_)) || src == nullptr) {
         return;
     }
-    std::weak_ptr<FfrtProfilerSocketClient> weakClient = socketClent_;
-    auto holder = weakClient.lock();
+    auto holder = std::atomic_load(&socketClent_);
     if (holder == nullptr) {
         return;
     }

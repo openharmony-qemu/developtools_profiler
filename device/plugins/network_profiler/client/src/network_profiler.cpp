@@ -17,6 +17,7 @@
 
 #include <charconv>
 #include <fstream>
+#include <memory>
 #include <unistd.h>
 #include <sched.h>
 #include <sys/prctl.h>
@@ -45,17 +46,20 @@ static int g_changed{0};
 } // namespace
 
 namespace OHOS::Developtools::Profiler {
-NetworkProfiler* NetworkProfiler::instance_ = nullptr;
+std::atomic<NetworkProfiler*> NetworkProfiler::instance_ {nullptr};
 
 NetworkProfiler* NetworkProfiler::GetInstance()
 {
-    if (instance_ == nullptr) {
+    NetworkProfiler* instance = instance_.load(std::memory_order_acquire);
+    if (UNEXPECTANTLY(instance == nullptr)) {
         std::unique_lock<std::mutex> lock(g_mtx);
-        if (instance_ == nullptr) {
-            instance_ = new (std::nothrow) NetworkProfiler();
+        instance = instance_.load(std::memory_order_relaxed);
+        if (instance == nullptr) {
+            instance = new (std::nothrow) NetworkProfiler();
+            instance_.store(instance, std::memory_order_release);
         }
     }
-    return instance_;
+    return instance;
 }
 
 NetworkProfiler::NetworkProfiler()
@@ -123,9 +127,10 @@ void NetworkProfiler::Enable()
         return;
     }
     waitingConnect_ = true;
-    socketClent_ = std::make_shared<NetworkProfilerSocketClient>(pid_, this,
+    auto client = std::make_shared<NetworkProfilerSocketClient>(pid_, this,
     reinterpret_cast<void (*)()>(&ServiceCloseCallback));
-    if (!socketClent_->ClientConnectState()) {
+    std::atomic_store(&socketClent_, client);
+    if (!client->ClientConnectState()) {
         waitingConnect_ = false;
         PROFILER_LOG_ERROR(LOG_CORE, "network profiler start failed");
         return;
@@ -142,7 +147,10 @@ void NetworkProfiler::ServiceCloseCallback()
         g_serverClosing = false;
         g_changed = 0;
         waitingConnect_ = false;
-        cachedData_.clear();
+        {
+            std::unique_lock<std::mutex> lock(g_cachedMtx);
+            cachedData_.clear();
+        }
     }
 }
 
@@ -152,8 +160,9 @@ void NetworkProfiler::Disable()
         return;
     }
     PROFILER_LOG_DEBUG(LOG_CORE, "network profiler clent stop, pid: %d, processName: %s", pid_, processName_.c_str());
-    if (socketClent_) {
-        socketClent_->Reset();
+    auto client = std::atomic_load(&socketClent_);
+    if (client) {
+        client->Reset();
     }
     enable_ = false;
 }
@@ -198,8 +207,7 @@ void NetworkProfiler::NetworkProfilerSendData(const void* src, size_t size, cons
     if (EXPECTANTLY((!enable_)) || src == nullptr) {
         return;
     }
-    std::weak_ptr<NetworkProfilerSocketClient> weakClient = socketClent_;
-    auto holder = weakClient.lock();
+    auto holder = std::atomic_load(&socketClent_);
     if (holder == nullptr) {
         return;
     }

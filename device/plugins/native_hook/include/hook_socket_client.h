@@ -20,11 +20,14 @@
 #include "service_base.h"
 #include "stack_writer.h"
 
+#include <atomic>
 #include <utility>
 #include <vector>
 
 class UnixSocketClient;
 class Sampling;
+
+extern std::atomic<bool> g_disableHook;
 
 class HookSocketClient : public ServiceBase {
 public:

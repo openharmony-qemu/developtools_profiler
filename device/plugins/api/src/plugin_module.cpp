@@ -15,8 +15,10 @@
 
 #include "plugin_module.h"
 
+#include <chrono>
 #include <dlfcn.h>
 #include <iostream>
+#include <thread>
 
 #include "logging.h"
 #include "plugin_module_api.h"
@@ -49,28 +51,48 @@ bool PluginModule::Load()
 bool PluginModule::Unload()
 {
     PROFILER_LOG_INFO(LOG_CORE, "%s:unload ready!", __func__);
-    if (handle_ != nullptr) {
-        int ret = dlclose(handle_);
-        PROFILER_LOG_INFO(LOG_CORE, "%s:unload plugin ret = %d", __func__, ret);
-        handle_ = nullptr;
-        structPtr_ = nullptr;
-        return true;
+    void* handle = handle_.load(std::memory_order_acquire);
+    if (handle == nullptr) {
+        return false;
     }
+    structPtr_.store(nullptr, std::memory_order_release);
+    handle_.store(nullptr, std::memory_order_release);
+    const uint timeSleep = 10; // 10ms,与上游 !3648 的等待粒度保持一致
+    while (callbackRef_.load(std::memory_order_acquire) > 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(timeSleep));
+    }
+    int ret = dlclose(handle);
+    PROFILER_LOG_INFO(LOG_CORE, "%s:unload plugin ret = %d", __func__, ret);
+    return true;
+}
 
-    return false;
+bool PluginModule::TryAcquire()
+{
+    callbackRef_.fetch_add(1, std::memory_order_acquire);
+    if (structPtr_.load(std::memory_order_relaxed) == nullptr) {
+        callbackRef_.fetch_sub(1, std::memory_order_release);
+        return false;
+    }
+    return true;
+}
+
+void PluginModule::Release()
+{
+    callbackRef_.fetch_sub(1, std::memory_order_release);
 }
 
 bool PluginModule::GetInfo(PluginModuleInfo& info)
 {
     if (handle_ != nullptr) {
-        if (structPtr_ == nullptr) {
+        PluginModuleStruct* structPtr = structPtr_.load();
+        if (structPtr == nullptr) {
             return false;
         }
-        info.bufferSizeHint = structPtr_->resultBufferSizeHint;
-        info.name.assign(structPtr_->name);
-        info.isStandaloneFileData = structPtr_->isStandaloneFileData;
-        info.outFileName.assign(structPtr_->outFileName);
-        info.pluginVersion.assign(structPtr_->version);
+        info.bufferSizeHint = structPtr->resultBufferSizeHint;
+        info.name.assign(structPtr->name);
+        info.isStandaloneFileData = structPtr->isStandaloneFileData;
+        info.outFileName.assign(structPtr->outFileName);
+        info.pluginVersion.assign(structPtr->version);
         return true;
     }
     return false;
@@ -78,9 +100,10 @@ bool PluginModule::GetInfo(PluginModuleInfo& info)
 
 bool PluginModule::CheckDataReady()
 {
-    if (structPtr_ != nullptr && structPtr_->callbacks != nullptr) {
-        if (structPtr_->callbacks->onReportStateCallback != nullptr) {
-            return structPtr_->callbacks->onReportStateCallback();
+    PluginModuleStruct* structPtr = structPtr_.load();
+    if (structPtr != nullptr && structPtr->callbacks != nullptr) {
+        if (structPtr->callbacks->onReportStateCallback != nullptr) {
+            return structPtr->callbacks->onReportStateCallback();
         }
     }
     return false;
@@ -88,10 +111,11 @@ bool PluginModule::CheckDataReady()
 
 PluginModule::SampleMode PluginModule::GetSampleMode() const
 {
-    if (structPtr_ && structPtr_->callbacks) {
-        if (structPtr_->callbacks->onPluginReportResult != nullptr) {
+    PluginModuleStruct* structPtr = structPtr_.load();
+    if (structPtr && structPtr->callbacks) {
+        if (structPtr->callbacks->onPluginReportResult != nullptr) {
             return SampleMode::POLLING;
-        } else if (structPtr_->callbacks->onRegisterWriterStruct != nullptr) {
+        } else if (structPtr->callbacks->onRegisterWriterStruct != nullptr) {
             return SampleMode::STREAMING;
         }
     }
@@ -125,8 +149,9 @@ clockid_t PluginModule::GetClockId() const
 bool PluginModule::GetPluginName(std::string& pluginName)
 {
     if (handle_ != nullptr) {
-        CHECK_NOTNULL(structPtr_, false, "structPtr_ is nullptr");
-        pluginName.assign(structPtr_->name);
+        PluginModuleStruct* structPtr = structPtr_.load();
+        CHECK_NOTNULL(structPtr, false, "structPtr_ is nullptr");
+        pluginName.assign(structPtr->name);
         return true;
     }
     return false;
@@ -135,8 +160,9 @@ bool PluginModule::GetPluginName(std::string& pluginName)
 bool PluginModule::GetBufferSizeHint(uint32_t& bufferSizeHint)
 {
     if (handle_ != nullptr) {
-        CHECK_NOTNULL(structPtr_, false, "structPtr_ is nullptr");
-        bufferSizeHint = structPtr_->resultBufferSizeHint;
+        PluginModuleStruct* structPtr = structPtr_.load();
+        CHECK_NOTNULL(structPtr, false, "structPtr_ is nullptr");
+        bufferSizeHint = structPtr->resultBufferSizeHint;
         return true;
     }
     return false;
@@ -145,8 +171,9 @@ bool PluginModule::GetBufferSizeHint(uint32_t& bufferSizeHint)
 bool PluginModule::GetStandaloneFileData()
 {
     if (handle_ != nullptr) {
-        CHECK_NOTNULL(structPtr_, false, "structPtr_ is nullptr");
-        return structPtr_->isStandaloneFileData;
+        PluginModuleStruct* structPtr = structPtr_.load();
+        CHECK_NOTNULL(structPtr, false, "structPtr_ is nullptr");
+        return structPtr->isStandaloneFileData;
     }
     return false;
 }
@@ -154,8 +181,9 @@ bool PluginModule::GetStandaloneFileData()
 bool PluginModule::GetOutFileName(std::string& outFileName)
 {
     if (handle_ != nullptr) {
-        CHECK_NOTNULL(structPtr_, false, "structPtr_ is nullptr");
-        outFileName.assign(structPtr_->outFileName);
+        PluginModuleStruct* structPtr = structPtr_.load();
+        CHECK_NOTNULL(structPtr, false, "structPtr_ is nullptr");
+        outFileName.assign(structPtr->outFileName);
         return true;
     }
     return false;
@@ -164,10 +192,11 @@ bool PluginModule::GetOutFileName(std::string& outFileName)
 bool PluginModule::GetPluginVersion(std::string& pluginVersion)
 {
     if (handle_ != nullptr) {
-        if (structPtr_ == nullptr) {
+        PluginModuleStruct* structPtr = structPtr_.load();
+        if (structPtr == nullptr) {
             return false;
         }
-        pluginVersion.assign(structPtr_->version);
+        pluginVersion.assign(structPtr->version);
         return true;
     }
     return false;
@@ -182,8 +211,9 @@ std::string PluginModule::GetPluginName()
 {
     if (pluginName_ == "") {
         if (handle_ != nullptr) {
-            CHECK_NOTNULL(structPtr_, "", "structPtr_ is nullptr");
-            pluginName_.assign(structPtr_->name);
+            PluginModuleStruct* structPtr = structPtr_.load();
+            CHECK_NOTNULL(structPtr, "", "structPtr_ is nullptr");
+            pluginName_.assign(structPtr->name);
         }
     }
     return pluginName_;
@@ -210,13 +240,14 @@ bool PluginModule::BindFunctions()
         }
     }
 
-    if (structPtr_->callbacks == nullptr) {
+    PluginModuleStruct* structPtr = structPtr_.load();
+    if (structPtr->callbacks == nullptr) {
         PROFILER_LOG_DEBUG(LOG_CORE, "%s:structPtr_->callbacks == nullptr", __func__);
         return false;
     }
 
-    if ((structPtr_->callbacks->onPluginSessionStart == nullptr) ||
-        (structPtr_->callbacks->onPluginSessionStop == nullptr)) {
+    if ((structPtr->callbacks->onPluginSessionStart == nullptr) ||
+        (structPtr->callbacks->onPluginSessionStop == nullptr)) {
         PROFILER_LOG_DEBUG(LOG_CORE, "%s:onPluginSessionStart == nullptr", __func__);
         return false;
     }
@@ -228,10 +259,11 @@ bool PluginModule::StartSession(const uint8_t* buffer, uint32_t size)
 {
     PROFILER_LOG_DEBUG(LOG_CORE, "StartSession");
     CHECK_NOTNULL(handle_, false, "%s:plugin not load", __func__);
-    if (structPtr_ != nullptr && structPtr_->callbacks != nullptr) {
-        if (structPtr_->callbacks->onPluginSessionStart) {
+    PluginModuleStruct* structPtr = structPtr_.load();
+    if (structPtr != nullptr && structPtr->callbacks != nullptr) {
+        if (structPtr->callbacks->onPluginSessionStart) {
             running_ = true;
-            return (structPtr_->callbacks->onPluginSessionStart(buffer, size) == 0);
+            return (structPtr->callbacks->onPluginSessionStart(buffer, size) == 0);
         }
     }
     return false;
@@ -241,10 +273,11 @@ bool PluginModule::StopSession()
 {
     PROFILER_LOG_INFO(LOG_CORE, "%s:stop Session ready!", __func__);
     CHECK_NOTNULL(handle_, false, "%s:plugin not load", __func__);
-    if (structPtr_ != nullptr && structPtr_->callbacks != nullptr) {
-        if (structPtr_->callbacks->onPluginSessionStop != nullptr) {
+    PluginModuleStruct* structPtr = structPtr_.load();
+    if (structPtr != nullptr && structPtr->callbacks != nullptr) {
+        if (structPtr->callbacks->onPluginSessionStop != nullptr) {
             running_ = false;
-            return (structPtr_->callbacks->onPluginSessionStop() == 0);
+            return (structPtr->callbacks->onPluginSessionStop() == 0);
         }
     }
     return false;
@@ -254,9 +287,10 @@ bool PluginModule::ReportBasicData()
 {
     PROFILER_LOG_INFO(LOG_CORE, "%s:report basic data ready!", __func__);
     CHECK_NOTNULL(handle_, false, "%s:plugin not load", __func__);
-    if (structPtr_ != nullptr && structPtr_->callbacks != nullptr) {
-        if (structPtr_->callbacks->onReportBasicDataCallback != nullptr) {
-            return (structPtr_->callbacks->onReportBasicDataCallback() == 0);
+    PluginModuleStruct* structPtr = structPtr_.load();
+    if (structPtr != nullptr && structPtr->callbacks != nullptr) {
+        if (structPtr->callbacks->onReportBasicDataCallback != nullptr) {
+            return (structPtr->callbacks->onReportBasicDataCallback() == 0);
         }
     }
     return false;
@@ -273,9 +307,10 @@ int32_t PluginModule::ReportResult(uint8_t* buffer, uint32_t size)
         lastTime_ = t1;
     }
 
-    if (structPtr_ != nullptr && structPtr_->callbacks != nullptr) {
-        if (structPtr_->callbacks->onPluginReportResult != nullptr) {
-            return structPtr_->callbacks->onPluginReportResult(buffer, size);
+    PluginModuleStruct* structPtr = structPtr_.load();
+    if (structPtr != nullptr && structPtr->callbacks != nullptr) {
+        if (structPtr->callbacks->onPluginReportResult != nullptr) {
+            return structPtr->callbacks->onPluginReportResult(buffer, size);
         }
     }
 
@@ -293,9 +328,10 @@ PluginReportResultOptimizeCallback PluginModule::ReportResultOptimize()
         lastTime_ = t1;
     }
 
-    if (structPtr_ != nullptr && structPtr_->callbacks != nullptr) {
-        if (structPtr_->callbacks->onPluginReportResultOptimize != nullptr) {
-            return structPtr_->callbacks->onPluginReportResultOptimize;
+    PluginModuleStruct* structPtr = structPtr_.load();
+    if (structPtr != nullptr && structPtr->callbacks != nullptr) {
+        if (structPtr->callbacks->onPluginReportResultOptimize != nullptr) {
+            return structPtr->callbacks->onPluginReportResultOptimize;
         }
     }
 
@@ -308,9 +344,10 @@ bool PluginModule::RegisterWriter(const BufferWriterPtr writer, bool isProtobufS
     writerAdapter_ = std::make_shared<WriterAdapter>(isProtobufSerialize);
     writerAdapter_->SetWriter(writer);
     CHECK_NOTNULL(writer, true, "%s:bufferWriter is null, update WriterAdapter only!", __func__);
-    if (structPtr_ != nullptr && structPtr_->callbacks != nullptr) {
-        if (structPtr_->callbacks->onRegisterWriterStruct != nullptr) {
-            return structPtr_->callbacks->onRegisterWriterStruct(writerAdapter_->GetStruct());
+    PluginModuleStruct* structPtr = structPtr_.load();
+    if (structPtr != nullptr && structPtr->callbacks != nullptr) {
+        if (structPtr->callbacks->onRegisterWriterStruct != nullptr) {
+            return structPtr->callbacks->onRegisterWriterStruct(writerAdapter_->GetStruct());
         }
     }
     return true;

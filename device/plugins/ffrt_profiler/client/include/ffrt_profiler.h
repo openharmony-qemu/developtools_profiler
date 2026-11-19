@@ -54,7 +54,7 @@ private:
     void GetThreadName(const void* src);
 
 private:
-    static FfrtProfiler* instance_;
+    static std::atomic<FfrtProfiler*> instance_;
     std::atomic_bool enable_{false};
     std::string processName_;
     int32_t pid_{0};

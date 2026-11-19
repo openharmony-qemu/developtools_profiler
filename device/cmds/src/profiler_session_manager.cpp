@@ -26,7 +26,6 @@
 #include <netinet/in.h>
 #include <unistd.h>
 #include <cstring>
-#include <future>
 
 using google::protobuf::TextFormat;
 
@@ -381,7 +380,7 @@ bool ProfilerSessionManager::CheckServiceConnection()
 void ProfilerSessionManager::RequestExit()
 {
     exitRequested_ = true;
-    std::async(&std::condition_variable::notify_one, &sessionCv_);
+    sessionCv_.notify_one();
 }
 
 void CaptureChildProcessImpl()

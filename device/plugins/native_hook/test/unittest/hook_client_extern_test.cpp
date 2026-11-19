@@ -97,7 +97,8 @@ public:
         g_hookPid.store(getpid());
         g_clientConfig.filterSize = 1;
         std::shared_ptr<MockHookSocketClient> mockClient = std::make_shared<MockHookSocketClient>();
-        g_hookClient = mockClient;
+        g_hookClient = mockClient; // 替换旧 mock 会触发其析构(~HookSocketClient 置 g_disableHook=true)
+        g_disableHook = false;     // 因此在替换之后置 false,覆盖析构的置位
 
         EXPECT_CALL(*mockClient, SendStackWithPayload(::testing::_, ::testing::_, ::testing::_,
             ::testing::_, ::testing::_)).WillRepeatedly([&typeVec, &sizeVec, sendInfo]

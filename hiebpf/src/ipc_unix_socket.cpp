@@ -64,15 +64,21 @@ bool IpcUnixSocketServer::Stop()
 {
     isRunning_ = false;
     if (serverFd_ != -1) {
+        shutdown(serverFd_, SHUT_RDWR);
+    }
+    if (clientFd_ != -1) {
+        shutdown(clientFd_, SHUT_RDWR);
+    }
+    if (handleThread_.joinable()) {
+        handleThread_.join();
+    }
+    if (serverFd_ != -1) {
         close(serverFd_);
         serverFd_ = -1;
     }
     if (clientFd_ != -1) {
         close(clientFd_);
         clientFd_ = -1;
-    }
-    if (handleThread_.joinable()) {
-        handleThread_.join();
     }
     unlink(pathName_.c_str());
     return true;
@@ -82,7 +88,7 @@ bool IpcUnixSocketServer::SendMessage(const void *buf, size_t size)
 {
     CHECK_TRUE(clientFd_ != -1, false, "no available Unix Socket");
 
-    CHECK_TRUE(send(clientFd_, buf, size, 0) != -1, false,
+    CHECK_TRUE(send(clientFd_, buf, size, MSG_NOSIGNAL) != -1, false,
                "send failed, Unix Socket(%d) %zu bytes, %d: %s", clientFd_, size, errno, strerror(errno));
     return true;
 }
@@ -165,7 +171,7 @@ bool IpcUnixSocketClient::SendMessage(const void *buf, size_t size)
 {
     CHECK_TRUE(sockFd_ != -1, false, "Unix Socket disconnected");
 
-    if (send(sockFd_, buf, size, 0) != -1) {
+    if (send(sockFd_, buf, size, MSG_NOSIGNAL) != -1) {
         return true;
     }
     HHLOGE(true, "send failed, Unix Socket(%d), %d: %s", sockFd_, errno, strerror(errno));

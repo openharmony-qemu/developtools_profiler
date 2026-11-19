@@ -37,11 +37,12 @@ NetworkProfilerSocketClient::NetworkProfilerSocketClient(int pid, NetworkProfile
 
 NetworkProfilerSocketClient::~NetworkProfilerSocketClient()
 {
-    if (writer_) {
-        writer_->Flush();
+    auto writer = std::atomic_load(&writer_);
+    if (writer) {
+        writer->Flush();
     }
     unixSocketClient_ = nullptr;
-    writer_ = nullptr;
+    std::atomic_store(&writer_, std::shared_ptr<NetworkProfilerWriter>());
 }
 
 bool NetworkProfilerSocketClient::Connect(const std::string addrname, void (*disableHookCallback)())
@@ -71,7 +72,8 @@ bool NetworkProfilerSocketClient::ProtocolProc(SocketContext &context, uint32_t 
     flushInterval_ = static_cast<uint32_t>(config->flushCount);
     std::string smbName = "networkProfilerSmb_" + std::to_string(pid_);
     profiler_->SetClockId(config->clock);
-    writer_ = std::make_shared<NetworkProfilerWriter>(smbName, config->shmSize, smbFd_, eventFd_, config->block);
+    std::atomic_store(&writer_,
+        std::make_shared<NetworkProfilerWriter>(smbName, config->shmSize, smbFd_, eventFd_, config->block));
     profiler_->SetEnableFlag(true);
     profiler_->SetWaitingFlag(false);
     profiler_->SendCachedData();
@@ -81,14 +83,15 @@ bool NetworkProfilerSocketClient::ProtocolProc(SocketContext &context, uint32_t 
 bool NetworkProfilerSocketClient::SendNetworkProfilerData(const void* data, size_t size,
                                                           const void* payload, size_t payloadSize)
 {
-    if (writer_ == nullptr || unixSocketClient_ == nullptr || g_disableHook) {
+    auto writer = std::atomic_load(&writer_);
+    if (writer == nullptr || unixSocketClient_ == nullptr || g_disableHook) {
         return false;
     } else if (unixSocketClient_->GetClientState() == CLIENT_STAT_THREAD_EXITED) {
         DisableHook();
         return false;
     }
 
-    bool ret = writer_->WriteWithPayloadTimeout(
+    bool ret = writer->WriteWithPayloadTimeout(
         data,
         size,
         payload,
@@ -98,16 +101,17 @@ bool NetworkProfilerSocketClient::SendNetworkProfilerData(const void* data, size
         DisableHook();
         return false;
     }
-    writer_->Flush();
+    writer->Flush();
     return true;
 }
 
 void NetworkProfilerSocketClient::Flush()
 {
-    if (writer_ == nullptr || unixSocketClient_ == nullptr) {
+    auto writer = std::atomic_load(&writer_);
+    if (writer == nullptr || unixSocketClient_ == nullptr) {
         return;
     }
-    writer_->Flush();
+    writer->Flush();
 }
 
 void NetworkProfilerSocketClient::DisableHook()

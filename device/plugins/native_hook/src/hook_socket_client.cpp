@@ -40,10 +40,11 @@ void hook_data_dump(void*, size_t);
 void hook_alive_addr_dump(void*, size_t);
 }
 
+std::atomic<bool> g_disableHook = true; // 定义在匿名 namespace 外,与头文件的 extern 声明匹配
+
 namespace {
 constexpr int ONLY_NMD_TYPE = 2;
 constexpr int SIMP_NMD = 3;
-std::atomic<bool> g_disableHook = true;
 constexpr uint32_t MEMCHECK_DETAILINFO_MAXSIZE = 102400;
 
 struct OptArg {
@@ -474,6 +475,10 @@ bool HookSocketClient::ProtocolProc(SocketContext &context, uint32_t pnum, const
         return HandleControlCommand(cmd);
     }
     if (size != sizeof(ClientConfigIpc)) {
+        return true;
+    }
+    if (!g_disableHook) {
+        PROFILER_LOG_ERROR(LOG_CORE, "ClientConfigIpc already applied, ignore duplicate config");
         return true;
     }
     ClientConfigIpc clientConfigIpc;
