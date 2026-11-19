@@ -40,6 +40,7 @@
 #include "include/Network.h"
 #include "include/startup_delay.h"
 #include "include/Dubai.h"
+#include "include/collector_capability.h"
 #include "include/sp_utils.h"
 #include "include/GameEvent.h"
 #include "include/GetLog.h"
@@ -695,6 +696,10 @@ void SpThreadSocket::HandleNullMsg(SpServerSocket &spSocket, SpProfiler *profile
         std::thread([this, retCode]() { this->ResetValue(retCode); }).detach();
     } else if (profiler == nullptr && (iterator->first == MessageType::GET_DAEMON_VERSION)) {
         retCode = "Version: " + SPUtils::GetVersion();
+        std::string supportedCollectors = CollectorCapability::GetSupportedCollectors();
+        if (!supportedCollectors.empty()) {
+            retCode += " " + supportedCollectors;
+        }
         spSocket.Sendto(retCode);
     } else if (iterator->first == MessageType::CATCH_ONE_TRACE) {
         bytrace.hiviewTrace = SplitMsg(recvBuf);

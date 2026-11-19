@@ -326,10 +326,14 @@ void RAM::CheckFutureRam(std::future<std::map<std::string, std::string>> &fdsRes
 
 std::map<std::string, std::string> RAM::GetRamInfo()
 {
+    const size_t maxCollectProcNum = MAX_COLLECT_PROC_NUM;
     std::map<std::string, std::string> dataMap;
     std::vector<std::future<std::map<std::string, std::string>>>
         fdsResult;
     std::vector<std::string> processIds = processId;
+    if (processIds.size() > maxCollectProcNum) {
+        processIds.resize(maxCollectProcNum);
+    }
     for (size_t i = 0; i < processIds.size(); i++) {
         fdsResult.emplace_back(AsyncCollectRam(processIds[i], i));
     }
