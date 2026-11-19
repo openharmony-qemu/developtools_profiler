@@ -96,6 +96,10 @@ struct TagMapping {
     bool needNodeInfo;
 };
 
+enum HookEndMarker : uint64_t {
+    HOOK_END_COMPLETE = 1,    // mark hook data complete
+};
+
 static TagMapping g_tagMappings[] = {
     {TAG_RES_GPU_VK, RecordStatisticsEvent::GPU_VK, true},
     {TAG_RES_GPU_GLES_IMAGE, RecordStatisticsEvent::GPU_GLES, true},
@@ -335,6 +339,28 @@ void StackPreprocess::InitializeGpuData()
     SaveMemTag(RN_HERMES_HEAP_INDEX + 1, TAG_RES_RN_HERMES_HEAP);
     SaveMemTag(CHROMIUM_HEAP_INDEX + 1, TAG_RES_CHROMIUM_HEAP);
     SaveMemTag(VMA_CHROMIUM_INDEX + 1, TAG_RES_VMA_CHROMIUM);
+}
+
+void StackPreprocess::WriteNativeHookEnd()
+{
+    if (writer_ == nullptr && resultWriter_ == nullptr && fpHookData_ == nullptr) {
+        return;
+    }
+    std::visit([&](auto& stackData) { FlushData(stackData); }, stackData_);
+    struct timespec ts;
+    clock_gettime(pluginDataClockId_, &ts);
+    std::visit(
+        [&](auto& stackData) {
+            auto hookData = stackData.add_events();
+            hookData->set_tv_sec(ts.tv_sec);
+            hookData->set_tv_nsec(ts.tv_nsec);
+            auto* endEvent = hookData->mutable_end_event();
+            endEvent->set_tv_sec(ts.tv_sec);
+            endEvent->set_tv_nsec(ts.tv_nsec);
+            endEvent->set_result(HookEndMarker::HOOK_END_COMPLETE);
+            FlushData(stackData);
+        },
+        stackData_);
 }
 
 void StackPreprocess::FinishTraceFile()

@@ -483,7 +483,7 @@ bool HookSocketClient::ProtocolProc(SocketContext &context, uint32_t pnum, const
     ClientConfig clientConfig;
     ConvertClientConfigFromIpc(clientConfigIpc, clientConfig);
     bool ret = ApplyClientConfig(context, clientConfig);
-    NotifyHookConfigApplied();
+    NotifyHookConnectDone();
     return ret;
 }
 

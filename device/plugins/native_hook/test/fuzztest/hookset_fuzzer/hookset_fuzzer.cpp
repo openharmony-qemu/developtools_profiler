@@ -88,7 +88,7 @@ bool FuzzHookSetTests(const uint8_t* data, size_t size)
         return false;
     }
     ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr);
-    ohos_malloc_hook_on_start(nullptr);
+    ohos_malloc_hook_on_start(nullptr, false);
     void* mallocBlack = ohos_malloc_hook_malloc(1024); // 1024 malloc default value
     HookSetTests(data, size);
     HookSetBoundaryTests();

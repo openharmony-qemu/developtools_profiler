@@ -2351,6 +2351,20 @@ bool HookManager::DestroyPluginSession(const std::vector<uint32_t>& pluginIds)
     return true;
 }
 
+void HookManager::WriteFileEndMarker()
+{
+    if (!hookConfig_.full_analysis_enable() || isSaService_) {
+        return;
+    }
+
+    for (const auto& item : hookCtx_) {
+        if (item != nullptr && item->stackPreprocess != nullptr) {
+            item->stackPreprocess->WriteNativeHookEnd();
+            return;
+        }
+    }
+}
+
 void HookManager::CloseResource()
 {
     if (fpHookData_) {
@@ -2422,6 +2436,7 @@ bool HookManager::StopPluginSession(const std::vector<uint32_t>& pluginIds)
     if (!SetLocalHandle("0")) {
         PROFILER_LOG_WARN(LOG_CORE, "reset preload param failed");
     }
+    WriteFileEndMarker();
     return true;
 }
 

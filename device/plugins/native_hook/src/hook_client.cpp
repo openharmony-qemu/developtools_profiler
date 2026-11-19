@@ -74,7 +74,7 @@ std::vector<std::pair<uint64_t, uint64_t>> g_targetLibRange;
 std::shared_ptr<HookSocketClient> g_hookClient {nullptr};
 std::atomic<int> g_sharedMemCount = 1;
 std::atomic<bool> g_syncStart {false};
-std::atomic<bool> g_configApplied {false};
+std::atomic<bool> g_hookConnectDone {false};
 std::condition_variable g_syncStartCond;
 std::mutex g_syncStartMutex;
 
@@ -164,6 +164,7 @@ constexpr uintptr_t MAX_UNWIND_ADDR_RANGE = 16 * 1024;
 constexpr int RESPONSE_LIBRARY_MODE_DEPTH = 5;
 #endif
 constexpr int MAX_BITPOOL_SIZE = 1000 * 1024;
+constexpr int HOOK_CONNECT_TIMEOUT_SECONDS = 5;
 constexpr uint64_t PROFILER_TYPE = 1ULL << 1;
 static pthread_key_t g_sampleKey = 10000;
 
@@ -259,25 +260,25 @@ uint32_t GetTagId(const char* tagName, unsigned long long mask = 0)
     return TAG_ID_PENDING;
 }
 
-void WaitForHookConfigApplied()
+void WaitForHookConnectDone()
 {
     if (!g_syncStart.load()) {
         return;
     }
-    PROFILER_LOG_INFO(LOG_CORE, "MallocHookStart sync wait for ApplyClientConfig");
+    PROFILER_LOG_INFO(LOG_CORE, "MallocHookStart sync wait for hook connect done");
     std::unique_lock<std::mutex> lock(g_syncStartMutex);
-    g_syncStartCond.wait_for(lock, std::chrono::seconds(5),
-        [] { return g_configApplied.load(); });
-    PROFILER_LOG_INFO(LOG_CORE, "MallocHookStart sync wait done, applied=%d",
-        g_configApplied.load());
+    g_syncStartCond.wait_for(lock, std::chrono::seconds(HOOK_CONNECT_TIMEOUT_SECONDS),
+        [] { return g_hookConnectDone.load(); });
+    PROFILER_LOG_INFO(LOG_CORE, "MallocHookStart sync wait done, connectDone=%d",
+        g_hookConnectDone.load());
 }
 
-void NotifyHookConfigApplied()
+void NotifyHookConnectDone()
 {
     if (!g_syncStart.load()) {
         return;
     }
-    g_configApplied = true;
+    g_hookConnectDone = true;
     g_syncStartCond.notify_one();
 }
 
@@ -310,7 +311,7 @@ void* MallocHookStart(void* disableHookCallback)
             g_midPartHandler = nullptr;
 #endif
             g_hookReady = true;
-            WaitForHookConfigApplied();
+            WaitForHookConnectDone();
         } else {
             void (*callback)() = reinterpret_cast<void (*)()>(disableHookCallback);
             if (callback != nullptr) {
@@ -360,7 +361,7 @@ bool ohos_malloc_hook_on_start(void (*disableHookCallback)(), bool syncStart)
 {
     if (syncStart) {
         g_syncStart = true;
-        g_configApplied = false;
+        g_hookConnectDone = false;
         MallocHookStart(reinterpret_cast<void*>(disableHookCallback));
         g_syncStart = false;
         if (!InitTheadKey()) {
