@@ -1206,21 +1206,14 @@ HWTEST_F(NativeMemoryProfilerSaClientManagerTest, StartMemSaConfigAsyncSampleInt
 {
     using namespace OHOS::Developtools::NativeDaemon;
     MemSaConfig config;
-    config.mask = RES_GPU_MASK;
+    config.mask = RES_GPU_MASK | RES_DMABUF_MASK | RES_FD_DMABUF | RES_ASHMEM_MASK | RES_FD_ASHMEM;
     config.asyncStackEnable = true;
     config.asyncFlag = 5;
-    config.sampleInterval = 4096;
+    config.sampleInterval = 384;
     config.nestedAsyncStackEnable = true;
     config.asyncNestingDepth = 2;
     config.asyncTaskStackDepth = 32;
     config.discardDestroyedTraces = false;
-    std::pair<uint64_t, uint64_t> lowRange = std::make_pair(1, 2);
-    std::pair<uint64_t, uint64_t> highRange = std::make_pair(3, 4);
-    config.hookSizes[TAG_RES_GPU_VK] = std::make_pair(lowRange, highRange);
-    config.hookSizes[TAG_RES_GPU_GLES_IMAGE] = std::make_pair(lowRange, highRange);
-    config.hookSizes[TAG_RES_GPU_GLES_BUFFER] = std::make_pair(lowRange, highRange);
-    config.hookSizes[TAG_RES_GPU_CL_IMAGE] = std::make_pair(lowRange, highRange);
-    config.hookSizes[TAG_RES_GPU_CL_BUFFER] = std::make_pair(lowRange, highRange);
 
     SemaphorePtr sem = GetSemaphoreFactory().Create(0);
     ASSERT_NE(sem, nullptr);
@@ -1236,7 +1229,7 @@ HWTEST_F(NativeMemoryProfilerSaClientManagerTest, StartMemSaConfigAsyncSampleInt
     std::string cmd = "setenforce 0";
     system(cmd.c_str());
 
-    ASSERT_EQ(NativeMemoryProfilerSaClientManager::StartAsync(fd, pid, 5, config, callback), RET_OK);
+    ASSERT_EQ(NativeMemoryProfilerSaClientManager::StartAsync(fd, pid, 30, config, callback), RET_OK);
     EXPECT_TRUE(sem->TimedWait(60));
     close(fd);
     unlink(TEST_HTRACE_FD_FILE_PATH.c_str());
@@ -1253,7 +1246,7 @@ HWTEST_F(NativeMemoryProfilerSaClientManagerTest, StartMemSaConfigAsyncSampleInt
 {
     using namespace OHOS::Developtools::NativeDaemon;
     MemSaConfig config;
-    config.mask = RES_GPU_MASK;
+    config.mask = RES_GPU_MASK | RES_DMABUF_MASK | RES_FD_DMABUF | RES_ASHMEM_MASK | RES_FD_ASHMEM;
     config.asyncStackEnable = true;
     config.asyncFlag = 5;
     config.sampleInterval = 0;
@@ -1387,6 +1380,30 @@ HWTEST_F(NativeMemoryProfilerSaClientManagerTest, BuildMemSaConfigDefaultConfig,
     EXPECT_EQ(config->asyncTaskStackDepth_, 16u);
     EXPECT_EQ(config->discardDestroyedTraces_, true);
     EXPECT_EQ(config->asyncFlag_, 0u);
+}
+
+/**
+ * @tc.name: BuildMemSaConfigGpuDefaultRange
+ * @tc.desc: BuildMemSaConfig sets default GPU range when mask includes RES_GPU_MASK and hookSizes is empty.
+ * @tc.type: FUNC
+ */
+HWTEST_F(NativeMemoryProfilerSaClientManagerTest, BuildMemSaConfigGpuDefaultRange, TestSize.Level1)
+{
+    using namespace OHOS::Developtools::NativeDaemon;
+    MemSaConfig saConfig;
+    saConfig.mask = RES_GPU_MASK;
+    auto config = NativeMemoryProfilerSaClientManager::BuildMemSaConfig(1234, 10, saConfig);
+    ASSERT_NE(config, nullptr);
+    EXPECT_EQ(config->traceMask_, RES_GPU_MASK);
+    ASSERT_EQ(config->gpuRange_.size(), 5u);
+    constexpr uint64_t maxVal = 0xFFFFFFFFFFFFFFFFULL;
+    for (size_t i = 0; i < 5; i++) {
+        ASSERT_EQ(config->gpuRange_[i].size(), 4u);
+        EXPECT_EQ(config->gpuRange_[i][0], 0u);
+        EXPECT_EQ(config->gpuRange_[i][1], maxVal);
+        EXPECT_EQ(config->gpuRange_[i][2], 0u);
+        EXPECT_EQ(config->gpuRange_[i][3], maxVal);
+    }
 }
 
 /**

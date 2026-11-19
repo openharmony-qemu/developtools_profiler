@@ -563,6 +563,8 @@ std::shared_ptr<NativeMemoryProfilerSaConfig> NativeMemoryProfilerSaClientManage
         gpuRange.push_back(ConvertToVec(saConfig.hookSizes[TAG_RES_GPU_CL_IMAGE]));
         gpuRange.push_back(ConvertToVec(saConfig.hookSizes[TAG_RES_GPU_CL_BUFFER]));
         std::swap(config->gpuRange_, gpuRange);
+    } else if (saConfig.mask & RES_GPU_MASK) {
+        SetDefaultGpuRange(config);
     }
     return config;
 }
