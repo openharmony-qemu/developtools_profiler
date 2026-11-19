@@ -27,7 +27,6 @@ public:
 private:
     CollectorCapability() = default;
     ~CollectorCapability() = default;
-
 };
 }
 

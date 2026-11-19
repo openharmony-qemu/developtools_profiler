@@ -226,17 +226,17 @@ bool CollectorCapability::IsCollectorSupported(const std::string &name)
 
 std::string CollectorCapability::GetSupportedCollectors()
 {
-    std::string result;
+    std::string collectResult = "";
     for (const auto &item : ProbeTable()) {
         if (!item.probe()) {
             continue;
         }
-        if (!result.empty()) {
-            result += " ";
+        if (!collectResult.empty()) {
+            collectResult += " ";
         }
-        result += item.name;
+        collectResult += item.name;
     }
-    return result;
+    return collectResult;
 }
 }
 }

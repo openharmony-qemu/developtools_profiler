@@ -25,7 +25,7 @@ public:
                                               std::string("soc-thermal"), std::string("drmos_gpu_npu"),
                                               std::string("shell_frame"), std::string("shell_front"),
                                               std::string("shell_back"),  std::string("Battery"),
-                                              std::string("cluster0"), std::string("gpu-thermal"),};
+                                              std::string("cluster0"), std::string("gpu-thermal"), };
     std::map<std::string, std::string> ItemData() override;
     static Temperature &GetInstance()
     {
