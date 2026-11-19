@@ -34,6 +34,20 @@ napi_value CreateUndefined(napi_env env);
 
 bool MatchValueType(napi_env env, napi_value value, napi_valuetype targetType);
 
+std::string NapiTypeToString(napi_env env, napi_value value);
+
+std::string BuildParamCountErrorMsg(size_t expectCount, size_t actualCount);
+
+std::string BuildParamTypeMismatchMsg(int index, const std::string& expectedType,
+    napi_env env, napi_value value);
+
+std::string BuildRequiredParamMissingMsg(int index);
+
+std::string BuildObjectPropTypeMismatchMsg(int index, const std::string& propName,
+    const std::string& expectedType, napi_env env, napi_value value);
+
+std::string BuildObjectPropRequiredMissingMsg(int index, const std::string& propName);
+
 bool GetNapiArrayLength(napi_env env, napi_value value, uint32_t& ret);
 
 bool GetNapiInt32Value(napi_env env, napi_value value, int32_t& ret);
@@ -49,7 +63,8 @@ bool GetNapiStringValue(napi_env env, napi_value value, std::string& ret, size_t
 
 bool GetNapiObjectProperty(napi_env env, napi_value value, const std::string& propertyName, napi_value& ret);
 
-bool GetTheOnlyStringParam(napi_env env, napi_callback_info info, std::string &fileName);
+bool GetTheOnlyStringParam(napi_env env, napi_callback_info info, std::string &fileName,
+    std::string* errMsg = nullptr);
 
 std::string GetFileNameParam(napi_env env, napi_callback_info info);
 class AsyncTask {
