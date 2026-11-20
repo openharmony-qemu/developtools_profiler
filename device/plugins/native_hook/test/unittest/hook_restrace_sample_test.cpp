@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 #include <atomic>
+#include <vector>
 #include <unistd.h>
 #include "hook_guard.h"
 #include "hook_client.h"
@@ -279,7 +280,8 @@ HWTEST_F(HookRestraceSampleTest, RestraceSamplingWithSamplingEnabled, TestSize.L
 
 /**
  * @tc.name: RestraceSamplingDeallocEvents
- * @tc.desc: With sampleInterval>1, dealloc events (isUsing=false) also go through sampling.
+ * @tc.desc: With sampleInterval>=THRESHOLD, dealloc events use CheckAddr (not ShouldSample);
+ *           free without preceding alloc is skipped (address not in bitmap).
  * @tc.type: FUNC
  */
 HWTEST_F(HookRestraceSampleTest, RestraceSamplingDeallocEvents, TestSize.Level1)
@@ -293,6 +295,38 @@ HWTEST_F(HookRestraceSampleTest, RestraceSamplingDeallocEvents, TestSize.Level1)
     g_clientConfig.secondLargestSize = 0;
     ohos_malloc_hook_restrace(RES_GPU_VK, mem, 100, TAG_RES_GPU_VK, false);
     delete[] mem;
+    EXPECT_TRUE(ohos_malloc_hook_on_end());
+    sleep(WAIT_THREAD_TIME);
+}
+
+/**
+ * @tc.name: RestraceSamplingAllocFreePairing
+ * @tc.desc: With sampleInterval>=THRESHOLD, alloc/free pairing preserved via AddressHandler.
+ *           alloc not sampled → AddAllocAddr + record; free → CheckAddr succeeds + record.
+ *           alloc sampled → skip (no AddAllocAddr); free → CheckAddr fails → skip.
+ * @tc.type: FUNC
+ */
+HWTEST_F(HookRestraceSampleTest, RestraceSamplingAllocFreePairing, TestSize.Level1)
+{
+    EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+
+    g_clientConfig.sampleInterval = 4096;
+    g_clientConfig.traceMask = RES_GPU_MASK;
+    g_clientConfig.largestSize = 0;
+    g_clientConfig.secondLargestSize = 0;
+
+    constexpr int NUM_ADDRS = 100;
+    std::vector<char*> addrs(NUM_ADDRS);
+    for (int i = 0; i < NUM_ADDRS; ++i) {
+        addrs[i] = new char[64];
+        ohos_malloc_hook_restrace(RES_GPU_VK, addrs[i], 100, TAG_RES_GPU_VK, true);
+    }
+    for (int i = 0; i < NUM_ADDRS; ++i) {
+        ohos_malloc_hook_restrace(RES_GPU_VK, addrs[i], 0, TAG_RES_GPU_VK, false);
+        delete[] addrs[i];
+    }
+
     EXPECT_TRUE(ohos_malloc_hook_on_end());
     sleep(WAIT_THREAD_TIME);
 }

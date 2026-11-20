@@ -1371,8 +1371,21 @@ void __attribute__((noinline)) hook_restrace(unsigned long long mask,
         return;
     }
     unsigned long long sampleMask = RES_GPU_MASK | RES_DMABUF_MASK | RES_FD_DMABUF | RES_ASHMEM_MASK | RES_FD_ASHMEM;
-    if ((mask & sampleMask) && HookGuard::ShouldSample(size, g_sampleKey)) {
-        return;
+    if (mask & sampleMask) {
+        if (isUsing) {
+            if (HookGuard::ShouldSample(size, g_sampleKey)) {
+                return;
+            }
+            AddAllocAddr(addr);
+        } else {
+            std::weak_ptr<AddressHandler> weakHandler = g_addrHandler;
+            auto addrHandler = weakHandler.lock();
+            if ((g_clientConfig.sampleInterval >= THRESHOLD) && (addrHandler != nullptr)) {
+                if (!addrHandler->CheckAddr(reinterpret_cast<uint64_t>(addr))) {
+                    return;
+                }
+            }
+        }
     }
 
     PERF_TRACK(OperatType::restrace);
