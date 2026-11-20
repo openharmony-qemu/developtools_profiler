@@ -27,9 +27,9 @@
 
 namespace OHOS::SmartPerf {
 namespace {
-bool IsFileExict(const std::string &path)
+bool IsFileExist(const std::string &path)
 {
-    return accessI(path.c_str(), F_OK) == 0;
+    return access(path.c_str(), F_OK) == 0;
 }
 
 bool IsNodeReadable(const std::string &path)
@@ -91,17 +91,17 @@ bool ProbeGpu()
 
 bool ProbeGpuCounter()
 {
-    return IsFileExict("/system/lib64/libgameservice_gpucounter_plugin.z.so");
+    return IsFileExist("/system/lib64/libgameservice_gpucounter_plugin.z.so");
 }
 
 bool ProbeGameEvent()
 {
-    return IsFileExict("/system/lib64/libgameservice_gpucounter_plugin.z.so");
+    return IsFileExist("/system/lib64/libgameservice_gpucounter_plugin.z.so");
 }
 
 bool ProbeVisualEffectDisPatch()
 {
-    return IsFileExict("/system/lib64/libGameDftPlugin.so");
+    return IsFileExist("/system/lib64/libGameDftPlugin.so");
 }
 
 bool ProbeFPS()
@@ -149,17 +149,17 @@ bool ProbeNetwork()
 
 bool ProbeDubai()
 {
-    return IsFileExict("/data/service/el2/100/xpower/dubai.db");
+    return IsFileExist("/data/service/el2/100/xpower/dubai.db");
 }
 
-bool ProbeCature()
+bool ProbeCapture()
 {
     return Rosen::DisplayManager::GetInstance().GetDefaultDisplayId() != Rosen::DISPLAY_ID_INVALID;
 }
 
 bool ProbeByTrace()
 {
-    return IsFileExict("/data/log/hiview/unifed_collection/trace");
+    return IsFileExist("/data/log/hiview/unifed_collection/trace");
 }
 
 bool ProbeShader()
@@ -176,7 +176,7 @@ bool ProbeShader()
         if (name == "." || name == "..") {
             continue;
         }
-        if (IsFileExict(basePath + "/" + name + "/system_optimize")) {
+        if (IsFileExist(basePath + "/" + name + "/system_optimize")) {
             found = true;
             break;
         }
@@ -207,11 +207,12 @@ const std::vector<CollectorProbe> &ProbeTable()
         { "Temperature",                      ProbeTemperature },
         { "Network",                          ProbeNetwork },
         { "Dubai",                            ProbeDubai },
-        { "Capture",                          ProbeCature },
+        { "Capture",                          ProbeCapture },
         { "ByTrace",                          ProbeByTrace },
         { "shader",                           ProbeShader },
     };
     return table;
+}
 }
 
 bool CollectorCapability::IsCollectorSupported(const std::string &name)
@@ -226,17 +227,16 @@ bool CollectorCapability::IsCollectorSupported(const std::string &name)
 
 std::string CollectorCapability::GetSupportedCollectors()
 {
-    std::string collectResult = "";
+    std::string supCollect = "";
     for (const auto &item : ProbeTable()) {
         if (!item.probe()) {
             continue;
         }
-        if (!collectResult.empty()) {
-            collectResult += " ";
+        if (!supCollect.empty()) {
+            supCollect += " ";
         }
-        collectResult += item.name;
+        supCollect += item.name;
     }
-    return collectResult;
-}
+    return supCollect;
 }
 }
