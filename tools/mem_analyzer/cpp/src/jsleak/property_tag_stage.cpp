@@ -68,6 +68,10 @@ void TryAdvanceByEdge(
     }
 }
 
+// markLifecycleEnded 写入的固定标签名（js_leak_watcher.ts LEAK_MARKER_PROPERTY）：
+// 该标签的值是 marker 对象 { isReleased: true }，其余标签的值均为布尔
+constexpr const char* LEAK_MARKER_TAG = "__ohosDfxJsLeakMarker";
+
 // markLifecycleEnded 写入的 marker 对象（{ isReleased: true }）：
 // 标签值为该对象时，视为已置位。
 bool IsMarkerReleased(const HeapSnapshot& heap, uint32_t markerIndex)
@@ -186,7 +190,9 @@ std::string PropertyTagStage::CheckDestoryedTag(uint32_t uNi, const HeapSnapshot
         }
         if (propertyTagBaseClasses.find(edgeName) != propertyTagBaseClasses.end()) {
             std::string targetName = heap.GetNodeName(edge.toNode);
-            if (targetName.find("true") != std::string::npos || IsMarkerReleased(heap, edge.toNode)) {
+            // marker 形状判定只对 markLifecycleEnded 的固定标签生效，其余标签按布尔语义
+            bool markerReleased = edgeName == LEAK_MARKER_TAG && IsMarkerReleased(heap, edge.toNode);
+            if (targetName.find("true") != std::string::npos || markerReleased) {
                 foundEdgeName = edgeName;
             }
         }
@@ -231,6 +237,9 @@ BaseClassInfo PropertyTagStage::FindConcernType(uint32_t uNi,
 BaseClassInfo PropertyTagStage::ResolveTagBaseClass(uint32_t uNi, const std::string& propertyName,
     const HeapSnapshot& heap)
 {
+    if (propertyName.empty()) {
+        return {};
+    }
     BaseClassInfo baseClass;
     auto it = propertyTagBaseClasses.find(propertyName);
     if (it != propertyTagBaseClasses.end() && !it->second.empty()) {
@@ -253,7 +262,8 @@ void PropertyTagStage::AssemblePropertyTagObj(uint32_t uNi, const HeapSnapshot& 
     uint64_t retainedSize = static_cast<uint64_t>(heap.GetRetainedSize(uNi));
 
     // 桶名：匿名裸对象（无 ctor 的 JSObject 通用名，如 NAPI JsWindow、markLifecycleEnded
-    // 标记的匿名对象）有归类信号时改用归类名，避免通用桶且让同类对象正确聚合
+    // 标记的匿名对象）有归类信号时改用归类名，避免通用桶且让同类对象正确聚合。
+    // 无基类命中的标签级归类用 JSObject(<类型>) 形态，与类型列区分
     std::string bucketKey = heap.GetExtendedNodeName(uNi);
     constexpr const char* ANON_JS_OBJECT_PREFIX = "JSObject(len=";
     if (bucketKey.rfind(ANON_JS_OBJECT_PREFIX, 0) == 0) {
@@ -262,7 +272,7 @@ void PropertyTagStage::AssemblePropertyTagObj(uint32_t uNi, const HeapSnapshot& 
         } else {
             auto it = propertyTagDefaultDisplay.find(propertyName);
             if (it != propertyTagDefaultDisplay.end()) {
-                bucketKey = it->second;
+                bucketKey = std::string("JSObject(") + it->second + ")";
             }
         }
     }
@@ -448,7 +458,8 @@ static std::unordered_map<std::string, std::vector<BaseClassInfo>> ParseProperty
     return parsed;
 }
 
-// 内置默认：配置文件缺失/解析失败/tags 为空时的兜底，与随包 jsleak_config.json 对应
+// 内置默认：配置文件缺失/解析失败/tags 全无效时的兜底，与随包 jsleak_config.json 对应；
+// 配置解析成功后整体替换，内置条目不叠加
 static void ApplyBuiltInDefaults(std::unordered_map<std::string, std::vector<BaseClassInfo>>& tagBases,
     std::unordered_map<std::string, std::string>& tagDefaults,
     std::unordered_map<std::string, std::string>& tagDisplayProperty,
@@ -460,13 +471,13 @@ static void ApplyBuiltInDefaults(std::unordered_map<std::string, std::vector<Bas
         {"_isDisposed", {{"BuilderNode", "BuilderNode"}, {"RenderNode", "RenderNode"}, {"FrameNode", "FrameNode"}}},
         {"isDestroyed", {{"Ability", "Ability"}, {"Window", "Window"}}},
         // markLifecycleEnded 标记的自定义对象：类名任意，无基类可配
-        {"__ohosDfxJsLeakMarker", {}},
+        {LEAK_MARKER_TAG, {}},
     };
     static const std::unordered_map<std::string, std::string> TAG_DEFAULTS = {
-        {"__ohosDfxJsLeakMarker", "jsleakwatcher"},
+        {LEAK_MARKER_TAG, "jsleakwatcher"},
     };
     static const std::unordered_map<std::string, std::string> TAG_DISPLAY_PROP = {
-        {"__ohosDfxJsLeakMarker", "isReleased"},
+        {LEAK_MARKER_TAG, "isReleased"},
     };
     static const std::unordered_map<std::string, std::vector<FuncPropMatch>> TAG_FUNC_MATCHES = {
         // JsWindow 是 napi_create_object 裸对象：无类名可循，靠绑定的 JsWindow.* 函数属性名归类
@@ -516,13 +527,19 @@ void PropertyTagStage::LoadPropertyTagConfig()
         }
 
         if (root && root->contains("tags") && (*root)["tags"].is_array()) {
-            auto parsed = ParsePropertyTagEntries(*root, propertyTagDefaultDisplay,
-                propertyTagDisplayProperty, propertyTagFuncMatches);
+            // 解析进临时表，成功后整体替换：配置可删除/覆盖任意内置条目（config-wins），
+            // 内置默认仅在配置缺失、解析失败或 tags 全无效时兜底
+            std::unordered_map<std::string, std::string> tagDefaultDisplay, tagDisplayProperty;
+            std::unordered_map<std::string, std::vector<FuncPropMatch>> tagFuncMatches;
+            auto parsed = ParsePropertyTagEntries(*root, tagDefaultDisplay, tagDisplayProperty, tagFuncMatches);
             if (parsed.empty()) {
                 ApplyBuiltInDefaults(propertyTagBaseClasses, propertyTagDefaultDisplay,
                     propertyTagDisplayProperty, propertyTagFuncMatches, defaultDisplayType);
             } else {
                 propertyTagBaseClasses = std::move(parsed);
+                propertyTagDefaultDisplay = std::move(tagDefaultDisplay);
+                propertyTagDisplayProperty = std::move(tagDisplayProperty);
+                propertyTagFuncMatches = std::move(tagFuncMatches);
             }
         }
 

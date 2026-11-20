@@ -89,7 +89,20 @@ window.ICICLE_CHARTS_DATA = D.icicleCharts || [];
 
 const leakEntries = Object.entries(D.leakObjInfo || {}).sort((a, b) =>
   Math.abs(b[1].retainedSizeDelta || 0) - Math.abs(a[1].retainedSizeDelta || 0));
-const leakRows = leakEntries.map(([name, x], i) => `<tr><td><a href="#leakDetail_${i}" onclick="showDetail('leak',${i});return false" class="detail-link">详情</a></td><td><a href="#" data-chart-subtab="subtabChart_leakObj" data-keyword="${esc(name)}" onclick="showInOverview(this);return false" class="detail-link">查看</a></td><td class="${x.retainedSizeDelta>=0?'positive':'negative'}"><b>${bytes(x.retainedSizeDelta)}</b></td><td>${delta(x.nodeCountDelta)} 个</td><td>${esc((x.hashValues||[]).join(', ')||'NA')}</td><td>${esc(x.propertyName||'NA')}</td><td>${esc(x.displayType||'NA')}</td><td><b>${esc(name)}</b></td></tr>`).join('');
+// 总览图搜索词：优先首条引用链的真实末帧名（与总览图树帧名一致，匿名归类桶名在树里搜不到）
+const leakKeyword = (x, name) => {
+  const first = (x.referenceChains || [])[0];
+  const chain = first ? first.chain : undefined;
+  return (chain && chain.length) ? chain[chain.length - 1] : name;
+};
+const leakRows = leakEntries.map(([name, x], i) =>
+  `<tr><td><a href="#leakDetail_${i}" onclick="showDetail('leak',${i});return false" class="detail-link">详情</a></td>` +
+  `<td><a href="#" data-chart-subtab="subtabChart_leakObj" data-keyword="${esc(leakKeyword(x, name))}" ` +
+  `onclick="showInOverview(this);return false" class="detail-link">查看</a></td>` +
+  `<td class="${x.retainedSizeDelta>=0?'positive':'negative'}"><b>${bytes(x.retainedSizeDelta)}</b></td>` +
+  `<td>${delta(x.nodeCountDelta)} 个</td><td>${esc((x.hashValues||[]).join(', ')||'NA')}</td>` +
+  `<td>${esc(x.propertyName||'NA')}</td><td>${esc(x.displayType||'NA')}</td>` +
+  `<td><b>${esc(name)}</b></td></tr>`).join('');
 const leakDetails = leakEntries.map(([name, x], i) => {
   const source = x.detailsSnapshot || 'B';
   const nodeLabel = source === 'A' ? '消失节点 ID' : '新增节点 ID';

@@ -230,8 +230,17 @@ std::string BuildPropertyTagTableRow(const std::string& objName,
     row += "<tr>";
     row += "<td><a onclick=\"markSelectedRow(this); showDetail('" + NormPrefix(prefix) + "', " +
            std::to_string(idx) + "); return false;\" class=\"detail-link\">详情</a></td>";
-    // 「总览图」列以对象名称作为总览图里的搜索词
-    row += BuildOverviewCell(chartSubTabId, objName);
+    // 「总览图」列搜索词：优先用首条引用链的真实末帧名（与总览图树帧名一致；
+    // 匿名对象的归类桶名在树里搜不到）
+    std::string keyword = objName;
+    if (objData.contains("referenceChains") && objData["referenceChains"].is_array() &&
+        !objData["referenceChains"].empty() && objData["referenceChains"][0].contains("chain")) {
+        std::string leaf = LastChainFrameName(objData["referenceChains"][0]["chain"]);
+        if (!leaf.empty()) {
+            keyword = leaf;
+        }
+    }
+    row += BuildOverviewCell(chartSubTabId, keyword);
     row += "<td class=\"top-size-val\">" + FormatBytes(retainedSize) + "</td>";
     row += "<td class=\"top-size-val\">" + std::to_string(nodeCount) + "</td>";
     row += "<td class=\"top-size-val\">" + EscapeHtml(hashValue) + "</td>";
