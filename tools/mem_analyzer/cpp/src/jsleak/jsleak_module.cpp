@@ -57,7 +57,7 @@ std::string RunCompareMode(const FormatKeyword& kw, const ModuleRequest& req, co
     timer.Stage("Writing output");
     const std::string& outDir = ctx.output.outDir;
     std::string out = kw.keyword == "json" ?
-        JsleakWriteCompareJson(report, outDir)
+        JsleakWriteCompareJson(report, ctx, outDir)
         : JsleakWriteCompareHtml(report, outDir);
     timer.Tick("write");
     timer.Done();

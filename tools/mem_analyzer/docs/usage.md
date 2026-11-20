@@ -390,15 +390,18 @@ mem-analyzer jsleak -b <快照A> [选项] <快照B>
 | --------------------- | --------------------------------------------------- |
 | `-m, --mode MODE`     | 选择对比输出维度：`all`（默认）输出属性标签对比 + 最短引用链对比；`pt`/`property-tag` 仅输出属性标签对比（ArkUI 组件/ArkTS 泄漏对象）；`tc`/`top-chain` 仅输出最短引用链对比 |
 | `-n, --top-n N`       | 每个方向（增长/缩减）输出的 Top N 结果，默认 `50`（与单快照一致）              |
-| `-f, --format FORMAT` | 输出格式：仅支持 `html`；不指定或 `-f html` 均只生成 HTML 报告（`json` 暂不支持） |
+| `-f, --format FORMAT` | 输出格式：`html`（默认）或 `json` |
 | `--sourcemap` / `--namecache` / `-o` | 与单快照模式语义一致                                        |
-| `-l` / `-f json`      | **不支持**，与 `-b` 同用会报错拒绝                             |
+| `-l`                  | **不支持**，与 `-b` 同用会报错拒绝                             |
 
 **使用示例**：
 
 ```bash
 # 对比两份堆快照（生成 HTML 报告，含属性标签与最短引用链两类对比）
 mem-analyzer jsleak -b baseline.heapsnapshot target.heapsnapshot
+
+# JSON 对比报告
+mem-analyzer jsleak -b baseline.heapsnapshot -f json target.heapsnapshot
 
 # 仅输出属性标签维度的对比（ArkUI组件/ArkTS泄漏对象）
 mem-analyzer jsleak -b baseline.heapsnapshot -m pt target.heapsnapshot
