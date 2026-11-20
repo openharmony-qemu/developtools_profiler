@@ -175,8 +175,9 @@ HWTEST_F(HookRestraceSampleTest, ShouldSampleDmaIntervalRatio, TestSize.Level2)
 /**
  * @tc.name: ShouldSampleAshmemMixedResult
  * @tc.desc: Verify ShouldSample returns mixed true/false when sampleInterval=384.
- *           ShouldSample is resource-type-agnostic; AC-4.1 maps to hook_restrace Ashmem
- *           path which calls this function for alloc events.
+ *           ShouldSample is resource-type-agnostic; AC-4.1 maps to two paths:
+ *           hook_restrace (RES_ASHMEM_MASK, reserved capability) and
+ *           RefreshMmapRawData (mmap /dev/ashmem, production path, BR-8).
  * @tc.type: FUNC
  */
 HWTEST_F(HookRestraceSampleTest, ShouldSampleAshmemMixedResult, TestSize.Level2)
@@ -200,7 +201,8 @@ HWTEST_F(HookRestraceSampleTest, ShouldSampleAshmemMixedResult, TestSize.Level2)
 /**
  * @tc.name: ShouldSampleAshmemIntervalRatio
  * @tc.desc: Verify larger sampleInterval produces more sampled events.
- *           AC-4.2 maps to hook_restrace Ashmem path.
+ *           AC-4.2 maps to two paths: hook_restrace (RES_ASHMEM_MASK) and
+ *           RefreshMmapRawData (mmap /dev/ashmem, BR-8).
  * @tc.type: FUNC
  */
 HWTEST_F(HookRestraceSampleTest, ShouldSampleAshmemIntervalRatio, TestSize.Level2)
