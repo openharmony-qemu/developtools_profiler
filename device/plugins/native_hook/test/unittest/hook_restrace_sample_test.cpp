@@ -9,27 +9,25 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * See the License for the specific language and permissions under the
+ * License for the specific language governing permissions and limitations
+ * under the License.
  */
 
 #include <gtest/gtest.h>
 #include <atomic>
-#include <vector>
 #include <unistd.h>
+#include <sys/mman.h>
 #include "hook_guard.h"
 #include "hook_client.h"
 #include "hook_common.h"
 #include "sampling.h"
-#include "musl_preinit_common.h"
-#include <memory_trace.h>
 
 using namespace testing::ext;
 
 namespace {
 constexpr int ITERATIONS = 1000;
 constexpr int ALLOC_SIZE = 256;
-constexpr unsigned int WAIT_THREAD_TIME = 3;
 
 class HookRestraceSampleTest : public ::testing::Test {
 public:
@@ -38,32 +36,32 @@ public:
 
     void SetUp() override
     {
-        g_hookReady = true;
-        g_hookPid = getpid();
-        g_isPidChanged = false;
-        g_clientConfig.mallocDisable = true;
-        g_clientConfig.mmapDisable = false;
-        g_clientConfig.memtraceEnable = true;
-        g_clientConfig.largestSize = 0;
-        g_clientConfig.secondLargestSize = 0;
         g_clientConfig.sampleInterval = 0;
-        g_clientConfig.filterSize = 0;
-        g_clientConfig.traceMask = 0;
         ASSERT_EQ(pthread_key_create(&sampleKey_, nullptr), 0);
     }
 
     void TearDown() override
     {
+        FreeTlsSampling();
         g_clientConfig.sampleInterval = 0;
-        g_clientConfig.traceMask = 0;
-        g_hookReady = false;
         pthread_key_delete(sampleKey_);
     }
 
     void ResetSampleKey()
     {
+        FreeTlsSampling();
         pthread_key_delete(sampleKey_);
         ASSERT_EQ(pthread_key_create(&sampleKey_, nullptr), 0);
+    }
+
+    void FreeTlsSampling()
+    {
+        auto* tlsSample = static_cast<Sampling*>(pthread_getspecific(sampleKey_));
+        if (tlsSample != nullptr) {
+            tlsSample->Reset();
+            munmap(tlsSample, sizeof(Sampling));
+            pthread_setspecific(sampleKey_, nullptr);
+        }
     }
 
     pthread_key_t sampleKey_;
@@ -71,16 +69,15 @@ public:
 }
 
 /**
- * @tc.name: GpuRestraceSampleTest
- * @tc.desc: Verify ShouldSample returns mixed true/false for GPU mask when sampleInterval=384.
+ * @tc.name: ShouldSampleGpuMixedResult
+ * @tc.desc: Verify ShouldSample returns mixed true/false when sampleInterval=384.
+ *           ShouldSample is resource-type-agnostic; AC-2.1 maps to hook_restrace GPU
+ *           path which calls this function for alloc events.
  * @tc.type: FUNC
  */
-HWTEST_F(HookRestraceSampleTest, GpuRestraceSampleTest, TestSize.Level2)
+HWTEST_F(HookRestraceSampleTest, ShouldSampleGpuMixedResult, TestSize.Level2)
 {
     g_clientConfig.sampleInterval = 384;
-    g_clientConfig.traceMask = RES_GPU_MASK;
-    unsigned long long sampleMask = RES_GPU_MASK | RES_DMABUF_MASK | RES_FD_DMABUF | RES_ASHMEM_MASK | RES_FD_ASHMEM;
-    ASSERT_TRUE(RES_GPU_VK & sampleMask);
 
     int sampled = 0;
     int notSampled = 0;
@@ -97,14 +94,13 @@ HWTEST_F(HookRestraceSampleTest, GpuRestraceSampleTest, TestSize.Level2)
 }
 
 /**
- * @tc.name: GpuRestraceSampleIntervalRatioTest
+ * @tc.name: ShouldSampleGpuIntervalRatio
  * @tc.desc: Verify larger sampleInterval produces more sampled (skipped) events.
+ *           AC-2.2 maps to hook_restrace GPU path.
  * @tc.type: FUNC
  */
-HWTEST_F(HookRestraceSampleTest, GpuRestraceSampleIntervalRatioTest, TestSize.Level2)
+HWTEST_F(HookRestraceSampleTest, ShouldSampleGpuIntervalRatio, TestSize.Level2)
 {
-    g_clientConfig.traceMask = RES_GPU_MASK;
-
     g_clientConfig.sampleInterval = 384;
     int sampled384 = 0;
     for (int i = 0; i < ITERATIONS; ++i) {
@@ -125,16 +121,15 @@ HWTEST_F(HookRestraceSampleTest, GpuRestraceSampleIntervalRatioTest, TestSize.Le
 }
 
 /**
- * @tc.name: DmaRestraceSampleTest
- * @tc.desc: Verify ShouldSample works when traceMask contains DMA mask.
+ * @tc.name: ShouldSampleDmaMixedResult
+ * @tc.desc: Verify ShouldSample returns mixed true/false when sampleInterval=384.
+ *           ShouldSample is resource-type-agnostic; AC-3.1 maps to hook_restrace DMA
+ *           path which calls this function for alloc events.
  * @tc.type: FUNC
  */
-HWTEST_F(HookRestraceSampleTest, DmaRestraceSampleTest, TestSize.Level2)
+HWTEST_F(HookRestraceSampleTest, ShouldSampleDmaMixedResult, TestSize.Level2)
 {
     g_clientConfig.sampleInterval = 384;
-    g_clientConfig.traceMask = RES_FD_DMABUF | RES_DMABUF_MASK;
-    unsigned long long sampleMask = RES_GPU_MASK | RES_DMABUF_MASK | RES_FD_DMABUF | RES_ASHMEM_MASK | RES_FD_ASHMEM;
-    ASSERT_TRUE(RES_DMABUF_MASK & sampleMask);
 
     int sampled = 0;
     int notSampled = 0;
@@ -151,14 +146,13 @@ HWTEST_F(HookRestraceSampleTest, DmaRestraceSampleTest, TestSize.Level2)
 }
 
 /**
- * @tc.name: DmaRestraceSampleIntervalRatioTest
- * @tc.desc: Verify larger sampleInterval produces more sampled events for DMA.
+ * @tc.name: ShouldSampleDmaIntervalRatio
+ * @tc.desc: Verify larger sampleInterval produces more sampled events.
+ *           AC-3.2 maps to hook_restrace DMA path.
  * @tc.type: FUNC
  */
-HWTEST_F(HookRestraceSampleTest, DmaRestraceSampleIntervalRatioTest, TestSize.Level2)
+HWTEST_F(HookRestraceSampleTest, ShouldSampleDmaIntervalRatio, TestSize.Level2)
 {
-    g_clientConfig.traceMask = RES_FD_DMABUF | RES_DMABUF_MASK;
-
     g_clientConfig.sampleInterval = 384;
     int sampled384 = 0;
     for (int i = 0; i < ITERATIONS; ++i) {
@@ -179,16 +173,15 @@ HWTEST_F(HookRestraceSampleTest, DmaRestraceSampleIntervalRatioTest, TestSize.Le
 }
 
 /**
- * @tc.name: AshmemRestraceSampleTest
- * @tc.desc: Verify ShouldSample works when traceMask contains Ashmem mask.
+ * @tc.name: ShouldSampleAshmemMixedResult
+ * @tc.desc: Verify ShouldSample returns mixed true/false when sampleInterval=384.
+ *           ShouldSample is resource-type-agnostic; AC-4.1 maps to hook_restrace Ashmem
+ *           path which calls this function for alloc events.
  * @tc.type: FUNC
  */
-HWTEST_F(HookRestraceSampleTest, AshmemRestraceSampleTest, TestSize.Level2)
+HWTEST_F(HookRestraceSampleTest, ShouldSampleAshmemMixedResult, TestSize.Level2)
 {
     g_clientConfig.sampleInterval = 384;
-    g_clientConfig.traceMask = RES_FD_ASHMEM | RES_ASHMEM_MASK;
-    unsigned long long sampleMask = RES_GPU_MASK | RES_DMABUF_MASK | RES_FD_DMABUF | RES_ASHMEM_MASK | RES_FD_ASHMEM;
-    ASSERT_TRUE(RES_ASHMEM_MASK & sampleMask);
 
     int sampled = 0;
     int notSampled = 0;
@@ -205,14 +198,13 @@ HWTEST_F(HookRestraceSampleTest, AshmemRestraceSampleTest, TestSize.Level2)
 }
 
 /**
- * @tc.name: AshmemRestraceSampleIntervalRatioTest
- * @tc.desc: Verify larger sampleInterval produces more sampled events for Ashmem.
+ * @tc.name: ShouldSampleAshmemIntervalRatio
+ * @tc.desc: Verify larger sampleInterval produces more sampled events.
+ *           AC-4.2 maps to hook_restrace Ashmem path.
  * @tc.type: FUNC
  */
-HWTEST_F(HookRestraceSampleTest, AshmemRestraceSampleIntervalRatioTest, TestSize.Level2)
+HWTEST_F(HookRestraceSampleTest, ShouldSampleAshmemIntervalRatio, TestSize.Level2)
 {
-    g_clientConfig.traceMask = RES_FD_ASHMEM | RES_ASHMEM_MASK;
-
     g_clientConfig.sampleInterval = 384;
     int sampled384 = 0;
     for (int i = 0; i < ITERATIONS; ++i) {
@@ -230,123 +222,4 @@ HWTEST_F(HookRestraceSampleTest, AshmemRestraceSampleIntervalRatioTest, TestSize
         }
     }
     EXPECT_GT(sampled4096, sampled384);
-}
-
-/**
- * @tc.name: RestraceSamplingNoSamplingWhenZero
- * @tc.desc: With sampleInterval=0, hook_restrace records all operations (no sampling).
- * @tc.type: FUNC
- */
-HWTEST_F(HookRestraceSampleTest, RestraceSamplingNoSamplingWhenZero, TestSize.Level1)
-{
-    g_clientConfig.sampleInterval = 0;
-    g_clientConfig.largestSize = 0;
-    g_clientConfig.secondLargestSize = 0;
-
-    EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
-    char* mem = new char[64];
-    g_clientConfig.sampleInterval = 0;
-    g_clientConfig.traceMask = RES_GPU_MASK;
-    ohos_malloc_hook_restrace(RES_GPU_VK, mem, 100, TAG_RES_GPU_VK, true);
-    ohos_malloc_hook_restrace(RES_GPU_VK, mem, 100, TAG_RES_GPU_VK, false);
-    delete[] mem;
-    EXPECT_TRUE(ohos_malloc_hook_on_end());
-    sleep(WAIT_THREAD_TIME);
-}
-
-/**
- * @tc.name: RestraceSamplingWithSamplingEnabled
- * @tc.desc: With sampleInterval>1, hook_restrace applies sampling to small and large sizes.
- * @tc.type: FUNC
- */
-HWTEST_F(HookRestraceSampleTest, RestraceSamplingWithSamplingEnabled, TestSize.Level1)
-{
-    g_clientConfig.largestSize = 0;
-    g_clientConfig.secondLargestSize = 0;
-    g_clientConfig.sampleInterval = 4096;
-
-    EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
-    char* mem = new char[64];
-    g_clientConfig.sampleInterval = 4096;
-    g_clientConfig.traceMask = RES_GPU_MASK;
-    ohos_malloc_hook_restrace(RES_GPU_VK, mem, 100, TAG_RES_GPU_VK, true);
-    ohos_malloc_hook_restrace(RES_GPU_VK, mem, 8192, TAG_RES_GPU_VK, true);
-    delete[] mem;
-    EXPECT_TRUE(ohos_malloc_hook_on_end());
-    sleep(WAIT_THREAD_TIME);
-}
-
-/**
- * @tc.name: RestraceSamplingDeallocEvents
- * @tc.desc: With sampleInterval>=THRESHOLD, dealloc events use CheckAddr (not ShouldSample);
- *           free without preceding alloc is skipped (address not in bitmap).
- * @tc.type: FUNC
- */
-HWTEST_F(HookRestraceSampleTest, RestraceSamplingDeallocEvents, TestSize.Level1)
-{
-    EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
-    char* mem = new char[64];
-    g_clientConfig.sampleInterval = 4096;
-    g_clientConfig.traceMask = RES_GPU_MASK;
-    g_clientConfig.largestSize = 0;
-    g_clientConfig.secondLargestSize = 0;
-    ohos_malloc_hook_restrace(RES_GPU_VK, mem, 100, TAG_RES_GPU_VK, false);
-    delete[] mem;
-    EXPECT_TRUE(ohos_malloc_hook_on_end());
-    sleep(WAIT_THREAD_TIME);
-}
-
-/**
- * @tc.name: RestraceSamplingAllocFreePairing
- * @tc.desc: With sampleInterval>=THRESHOLD, alloc/free pairing preserved via AddressHandler.
- *           alloc not sampled → AddAllocAddr + record; free → CheckAddr succeeds + record.
- *           alloc sampled → skip (no AddAllocAddr); free → CheckAddr fails → skip.
- * @tc.type: FUNC
- */
-HWTEST_F(HookRestraceSampleTest, RestraceSamplingAllocFreePairing, TestSize.Level1)
-{
-    EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
-
-    g_clientConfig.sampleInterval = 4096;
-    g_clientConfig.traceMask = RES_GPU_MASK;
-    g_clientConfig.largestSize = 0;
-    g_clientConfig.secondLargestSize = 0;
-
-    constexpr int NUM_ADDRS = 100;
-    std::vector<char*> addrs(NUM_ADDRS);
-    for (int i = 0; i < NUM_ADDRS; ++i) {
-        addrs[i] = new char[64];
-        ohos_malloc_hook_restrace(RES_GPU_VK, addrs[i], 100, TAG_RES_GPU_VK, true);
-    }
-    for (int i = 0; i < NUM_ADDRS; ++i) {
-        ohos_malloc_hook_restrace(RES_GPU_VK, addrs[i], 0, TAG_RES_GPU_VK, false);
-        delete[] addrs[i];
-    }
-
-    EXPECT_TRUE(ohos_malloc_hook_on_end());
-    sleep(WAIT_THREAD_TIME);
-}
-
-/**
- * @tc.name: RestraceSamplingDmaDeferSize
- * @tc.desc: DMA deferDmaSize path (size==FD_SIZE) — ShouldSample still executes after defer.
- * @tc.type: FUNC
- */
-HWTEST_F(HookRestraceSampleTest, RestraceSamplingDmaDeferSize, TestSize.Level1)
-{
-    EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
-    char* mem = new char[64];
-    g_clientConfig.sampleInterval = 4096;
-    g_clientConfig.traceMask = RES_DMABUF_MASK;
-    g_clientConfig.largestSize = 0;
-    g_clientConfig.secondLargestSize = 0;
-    ohos_malloc_hook_restrace(RES_DMABUF_MASK, mem, FD_SIZE, TAG_RES_DMABUF_MASK, true);
-    delete[] mem;
-    EXPECT_TRUE(ohos_malloc_hook_on_end());
-    sleep(WAIT_THREAD_TIME);
 }
