@@ -1373,7 +1373,7 @@ void __attribute__((noinline)) hook_restrace(unsigned long long mask,
         !ohos_set_filter_size(size, nullptr)) {
         return;
     }
-    unsigned long long sampleMask = RES_GPU_MASK | RES_DMABUF_MASK | RES_FD_DMABUF | RES_ASHMEM_MASK | RES_FD_ASHMEM;
+    unsigned long long sampleMask = RES_GPU_MASK | RES_DMABUF_MASK | RES_ASHMEM_MASK;
     if (combineVal & sampleMask) {
         if (isUsing) {
             if (HookGuard::ShouldSample(size, g_sampleKey)) {
