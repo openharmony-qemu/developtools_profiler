@@ -64,6 +64,8 @@ private:
     std::string CheckDestoryedTag(uint32_t uNi, const HeapSnapshot& heap);
     BaseClassInfo FindConcernType(uint32_t uNi, const std::vector<BaseClassInfo>& baseClasses,
         const HeapSnapshot& heap);
+    BaseClassInfo ResolveTagBaseClass(uint32_t uNi, const std::string& propertyName,
+        const HeapSnapshot& heap);
     void AssemblePropertyTagObj(uint32_t uNi, const HeapSnapshot& heap,
         const std::string& propertyName, const BaseClassInfo& baseClass,
         uint32_t hashValue);
@@ -75,7 +77,7 @@ private:
     std::unordered_map<std::string, PropertyTagObjInfo> propertyTagObjs;
     std::unordered_map<std::string, std::vector<BaseClassInfo>> propertyTagBaseClasses;  // 属性标签 → 目标组件基类（包含匹配）
     std::unordered_map<std::string, std::string> propertyTagDefaultDisplay;  // 属性标签 → 默认展示类型（未命中基类时用）
-    std::unordered_map<std::string, std::string> propertyTagDisplayProperty; // 属性标签 → 展示属性名（如 __ohosDfxJsLeakMarker → isReleased）
+    std::unordered_map<std::string, std::string> propertyTagDisplayProperty; // 属性标签 → 展示属性名（属性名称列）
     std::unordered_map<std::string, std::vector<FuncPropMatch>> propertyTagFuncMatches; // 属性标签 → 属性边函数名前缀匹配
     std::string defaultDisplayType;       // 未命中任何基类时的展示类型（默认「其他」）
     std::unordered_set<uint32_t> jsleakHashSet;

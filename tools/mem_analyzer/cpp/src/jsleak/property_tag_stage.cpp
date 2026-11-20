@@ -228,6 +228,24 @@ BaseClassInfo PropertyTagStage::FindConcernType(uint32_t uNi,
     return {};
 }
 
+BaseClassInfo PropertyTagStage::ResolveTagBaseClass(uint32_t uNi, const std::string& propertyName,
+    const HeapSnapshot& heap)
+{
+    BaseClassInfo baseClass;
+    auto it = propertyTagBaseClasses.find(propertyName);
+    if (it != propertyTagBaseClasses.end() && !it->second.empty()) {
+        baseClass = FindConcernType(uNi, it->second, heap);
+    }
+    // 继承链未命中：按属性边函数名前缀回退归类（NAPI 裸对象，如 JsWindow）
+    if (baseClass.name.empty()) {
+        auto fm = propertyTagFuncMatches.find(propertyName);
+        if (fm != propertyTagFuncMatches.end() && !fm->second.empty()) {
+            baseClass = MatchByFuncProp(heap, uNi, fm->second);
+        }
+    }
+    return baseClass;
+}
+
 void PropertyTagStage::AssemblePropertyTagObj(uint32_t uNi, const HeapSnapshot& heap,
     const std::string& propertyName, const BaseClassInfo& baseClass, uint32_t hashValue)
 {
@@ -289,21 +307,8 @@ void PropertyTagStage::GeneratePropertyTagObjs(
         // 1) 先过滤属性名：命中配置的属性标签才继续（避免对每个节点都查继承链）
         std::string propertyName = CheckDestoryedTag(uNi, heap);
 
-        // 2) 命中属性标签后，再沿继承链查首个命中的目标组件基类（关注类型）；
-        //    继承链未命中时按属性边函数名前缀回退（NAPI 裸对象，如 JsWindow）
-        BaseClassInfo baseClass;
-        if (!propertyName.empty()) {
-            auto it = propertyTagBaseClasses.find(propertyName);
-            if (it != propertyTagBaseClasses.end() && !it->second.empty()) {
-                baseClass = FindConcernType(uNi, it->second, heap);
-            }
-            if (baseClass.name.empty()) {
-                auto fm = propertyTagFuncMatches.find(propertyName);
-                if (fm != propertyTagFuncMatches.end() && !fm->second.empty()) {
-                    baseClass = MatchByFuncProp(heap, uNi, fm->second);
-                }
-            }
-        }
+        // 2) 命中属性标签后，确定关注类型基类（继承链优先，函数名前缀回退）
+        BaseClassInfo baseClass = ResolveTagBaseClass(uNi, propertyName, heap);
 
         // 3) Check if hash value matches.
         uint32_t hashValue = 0;

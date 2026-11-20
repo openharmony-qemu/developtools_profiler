@@ -95,8 +95,19 @@ const leakDetails = leakEntries.map(([name, x], i) => {
   const nodeLabel = source === 'A' ? '消失节点 ID' : '新增节点 ID';
   return `<div class="top-item" id="leakDetail_${i}"><div class="top-item-header expanded" id="leakHeader_${i}" onclick="toggleDetail('leak',${i})"><span class="arrow">▶</span><span class="header-rank">泄漏对象${i+1}：</span><span class="header-func">${esc(name)}</span><div class="header-stats">总大小 <span class="${x.retainedSizeDelta>=0?'positive':'negative'}">${bytes(x.retainedSizeDelta)}</span>，节点数 ${delta(x.nodeCountDelta)}</div></div><div class="top-item-body expanded" id="leakBody_${i}"><div class="call-chains-section">${(x.referenceChains||[]).map((c,j)=>`<div class="chain-detail-section"><div class="call-chain-line">引用链: ${chainHtml((c.chain||[]).join(' -> '))}</div>${nodeIdsHtml(c.nodeIds,`leakNodeIds_${i}_${j}`,nodeLabel)}</div>`).join('')||'<div class="call-chain-line" style="color:#a0a0b0">无引用链数据</div>'}</div></div></div>`;
 }).join('');
+const tooltipPropName = 'ArkUI组件生命周期结束后，其对象上特定名称的属性会被置为TRUE，用来标记此状态。' +
+  '属性名和组件类型的对应关系为：\n' +
+  'isDeleting_对应Component类组件；_isDisposed对应NodeContainer和XComponent类组件；' +
+  'isDestroyed对应Ability和Window类组件；isReleased对应markLifecycleEnded标记的自定义对象（类型jsleakwatcher）。';
+const tooltipLeakType = '检测到的有属性标签的组件或者对象类型。\n如果值为Others，' +
+  '说明该对象非泄漏标签方案命中的组件或者对象，可能是开发者自行添加的属性。';
 $('#leaks').innerHTML = leakEntries.length
-  ? `<div class="table-wrap"><table class="top-table leak-table"><thead><tr><th>详情</th><th>总览图</th><th>总大小</th><th>节点数</th><th>hash值<span class="help-icon" data-tooltip="JSLeakWatcher工具检测泄漏生成的泄漏对象hash值">?</span></th><th>属性名称<span class="help-icon" data-tooltip="ArkUI组件生命周期结束后，其对象上特定名称的属性会被置为TRUE，用来标记此状态。属性名和组件类型的对应关系为：\nisDeleting_对应Component类组件；_isDisposed对应NodeContainer和XComponent类组件；isDestroyed对应Ability和Window类组件；isReleased对应markLifecycleEnded标记的自定义对象（类型jsleakwatcher）。">?</span></th><th>类型<span class="help-icon" data-tooltip="检测到的有属性标签的组件或者对象类型。\n如果值为Others，说明该对象非泄漏标签方案命中的组件或者对象，可能是开发者自行添加的属性。">?</span></th><th>对象名称</th></tr></thead><tbody>${leakRows}</tbody></table></div>${leakDetails}`
+  ? `<div class="table-wrap"><table class="top-table leak-table"><thead><tr><th>详情</th><th>总览图</th>` +
+    `<th>总大小</th><th>节点数</th><th>hash值<span class="help-icon" ` +
+    `data-tooltip="JSLeakWatcher工具检测泄漏生成的泄漏对象hash值">?</span></th>` +
+    `<th>属性名称<span class="help-icon" data-tooltip="${tooltipPropName}">?</span></th>` +
+    `<th>类型<span class="help-icon" data-tooltip="${tooltipLeakType}">?</span></th>` +
+    `<th>对象名称</th></tr></thead><tbody>${leakRows}</tbody></table></div>${leakDetails}`
   : '<div class="empty-msg">未发现发生变化且符合规则的泄漏对象。</div>';
 )JS";
 }
