@@ -1064,7 +1064,7 @@ static bool RefreshMmapRawData(StackRawData &rawdata, int prot, int flags, int f
                 return false;
             }
             if (isAshmem && HookGuard::ShouldSample(length, g_sampleKey)) {
-                return true;
+                return false;
             }
             rawdata.type = MEMORY_USING_MSG;
             FillNodeInfo(rawdata);
