@@ -25,7 +25,7 @@
 
 处理 heapsnapshot 文件，分析 ArkTS 对象泄漏：
 
-- 属性标签检测（`isDeleting_` / `_isDisposed` / `isDestroyed`）
+- 属性标签检测（`isDeleting_` / `_isDisposed` / `isDestroyed` / `__ohosDfxJsLeakMarker`）
 - BFS 最短引用链分析
 - Lengauer-Tarjan 支配树 retained size 计算
 

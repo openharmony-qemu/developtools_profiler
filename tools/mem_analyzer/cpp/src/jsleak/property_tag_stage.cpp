@@ -67,6 +67,52 @@ void TryAdvanceByEdge(
         }
     }
 }
+
+// markLifecycleEnded 写入的 marker 对象（{ isReleased: true }）：
+// 标签值为该对象时，视为已置位。
+bool IsMarkerReleased(const HeapSnapshot& heap, uint32_t markerIndex)
+{
+    bool released = false;
+    heap.ForEachEdge(markerIndex, [&heap, &released](const HeapSnapshot::EdgeInfo& edge, size_t) {
+        if (edge.nameOrIndex >= static_cast<uint32_t>(heap.strings.size())) {
+            return;
+        }
+        if (heap.strings[edge.nameOrIndex] != "isReleased") {
+            return;
+        }
+        const std::string valueName = heap.GetNodeName(edge.toNode);
+        if (valueName.find("true") != std::string::npos) {
+            released = true;
+        }
+    });
+    return released;
+}
+
+// NAPI 裸对象（如 JsWindow）无类名可循：按属性边目标函数名前缀归类。
+// name 取去掉尾部 '.' 的前缀（如 JsWindow），displayType 缺省回退 name。
+static BaseClassInfo MatchByFuncProp(const HeapSnapshot& heap, uint32_t uNi,
+    const std::vector<FuncPropMatch>& matches)
+{
+    BaseClassInfo result;
+    heap.ForEachEdge(uNi, [&result, &heap, &matches](const HeapSnapshot::EdgeInfo& edge, size_t) {
+        if (!result.name.empty()) {
+            return;
+        }
+        const std::string targetName = heap.GetNodeName(edge.toNode);
+        for (const auto& m : matches) {
+            if (targetName.compare(0, m.prefix.size(), m.prefix) != 0) {
+                continue;
+            }
+            result.name = m.prefix;
+            if (result.name.back() == '.') {
+                result.name.pop_back();  // 去掉前缀尾部的 '.'
+            }
+            result.displayType = m.displayType.empty() ? result.name : m.displayType;
+            break;
+        }
+    });
+    return result;
+}
 } // namespace
 
 PropertyTagStage::PropertyTagStage(const std::string& jsleakListFile)
@@ -140,7 +186,7 @@ std::string PropertyTagStage::CheckDestoryedTag(uint32_t uNi, const HeapSnapshot
         }
         if (propertyTagBaseClasses.find(edgeName) != propertyTagBaseClasses.end()) {
             std::string targetName = heap.GetNodeName(edge.toNode);
-            if (targetName.find("true") != std::string::npos) {
+            if (targetName.find("true") != std::string::npos || IsMarkerReleased(heap, edge.toNode)) {
                 foundEdgeName = edgeName;
             }
         }
@@ -188,18 +234,36 @@ void PropertyTagStage::AssemblePropertyTagObj(uint32_t uNi, const HeapSnapshot& 
     std::string refChain = heap.FormatRefChain(uNi);
     uint64_t retainedSize = static_cast<uint64_t>(heap.GetRetainedSize(uNi));
 
-    auto& objInfo = propertyTagObjs[heap.GetExtendedNodeName(uNi)];
+    // 桶名：匿名裸对象（无 ctor 的 JSObject 通用名，如 NAPI JsWindow、markLifecycleEnded
+    // 标记的匿名对象）有归类信号时改用归类名，避免通用桶且让同类对象正确聚合
+    std::string bucketKey = heap.GetExtendedNodeName(uNi);
+    constexpr const char* ANON_JS_OBJECT_PREFIX = "JSObject(len=";
+    if (bucketKey.rfind(ANON_JS_OBJECT_PREFIX, 0) == 0) {
+        if (!baseClass.name.empty()) {
+            bucketKey = baseClass.name;
+        } else {
+            auto it = propertyTagDefaultDisplay.find(propertyName);
+            if (it != propertyTagDefaultDisplay.end()) {
+                bucketKey = it->second;
+            }
+        }
+    }
+    auto& objInfo = propertyTagObjs[bucketKey];
     objInfo.totalRetainedSize += retainedSize;
     objInfo.totalNodeCount++;
     if (!propertyName.empty() && objInfo.propertyName.empty()) {
-        objInfo.propertyName = propertyName;
+        // 展示属性名优先（如 __ohosDfxJsLeakMarker → isReleased）；查找类逻辑仍用入参标签名
+        auto it = propertyTagDisplayProperty.find(propertyName);
+        objInfo.propertyName = (it != propertyTagDisplayProperty.end()) ? it->second : propertyName;
     }
     // concern_type 记录技术名；display_type 记录展示类型（未配置则回退 name；未命中基类则用 default_display_type_）
     if (!baseClass.name.empty() && objInfo.concernType.empty()) {
         objInfo.concernType = baseClass.name;
         objInfo.concernDisplayType = baseClass.displayType.empty() ? baseClass.name : baseClass.displayType;
     } else if (objInfo.concernDisplayType.empty()) {
-        objInfo.concernDisplayType = defaultDisplayType;
+        // 未命中基类：优先用该标签配置的默认展示类型（如 __ohosDfxJsLeakMarker → jsleakwatcher）
+        auto it = propertyTagDefaultDisplay.find(propertyName);
+        objInfo.concernDisplayType = (it != propertyTagDefaultDisplay.end()) ? it->second : defaultDisplayType;
     }
     if (hashValue != 0) {
         objInfo.hashValues.push_back(hashValue);
@@ -225,12 +289,19 @@ void PropertyTagStage::GeneratePropertyTagObjs(
         // 1) 先过滤属性名：命中配置的属性标签才继续（避免对每个节点都查继承链）
         std::string propertyName = CheckDestoryedTag(uNi, heap);
 
-        // 2) 命中属性标签后，再沿继承链查首个命中的目标组件基类（关注类型）
+        // 2) 命中属性标签后，再沿继承链查首个命中的目标组件基类（关注类型）；
+        //    继承链未命中时按属性边函数名前缀回退（NAPI 裸对象，如 JsWindow）
         BaseClassInfo baseClass;
         if (!propertyName.empty()) {
             auto it = propertyTagBaseClasses.find(propertyName);
             if (it != propertyTagBaseClasses.end() && !it->second.empty()) {
                 baseClass = FindConcernType(uNi, it->second, heap);
+            }
+            if (baseClass.name.empty()) {
+                auto fm = propertyTagFuncMatches.find(propertyName);
+                if (fm != propertyTagFuncMatches.end() && !fm->second.empty()) {
+                    baseClass = MatchByFuncProp(heap, uNi, fm->second);
+                }
             }
         }
 
@@ -302,9 +373,39 @@ static std::vector<BaseClassInfo> ParseBaseClassList(const json& item)
 }
 
 /**
+ * 解析单个标签的 funcPropMatches 数组（可缺省）：属性边函数名前缀回退分类。
+ * prefix 为空或非字符串的条目跳过。
+ */
+static std::vector<FuncPropMatch> ParseFuncPropMatches(const json& item)
+{
+    std::vector<FuncPropMatch> matches;
+    if (!item.contains("funcPropMatches") || !item["funcPropMatches"].is_array()) {
+        return matches;
+    }
+    for (const auto& m : item["funcPropMatches"]) {
+        if (!m.is_object() || !m.contains("prefix") || !m["prefix"].is_string()) {
+            continue;
+        }
+        FuncPropMatch match;
+        match.prefix = m["prefix"].get<std::string>();
+        if (match.prefix.empty()) {
+            continue;
+        }
+        if (m.contains("displayType") && m["displayType"].is_string()) {
+            match.displayType = m["displayType"].get<std::string>();
+        }
+        matches.push_back(std::move(match));
+    }
+    return matches;
+}
+
+/**
  * Parse the tags array from a propertyTag JSON root.
  */
-static std::unordered_map<std::string, std::vector<BaseClassInfo>> ParsePropertyTagEntries(const json& root)
+static std::unordered_map<std::string, std::vector<BaseClassInfo>> ParsePropertyTagEntries(
+    const json& root, std::unordered_map<std::string, std::string>& tagDefaultDisplay,
+    std::unordered_map<std::string, std::string>& tagDisplayProperty,
+    std::unordered_map<std::string, std::vector<FuncPropMatch>>& tagFuncMatches)
 {
     std::unordered_map<std::string, std::vector<BaseClassInfo>> parsed;
     for (const auto& item : root["tags"]) {
@@ -319,32 +420,80 @@ static std::unordered_map<std::string, std::vector<BaseClassInfo>> ParseProperty
             continue;
         }
         parsed[tag] = ParseBaseClassList(item);
+        // 标签级默认展示类型：未命中任何基类时使用（可缺省）
+        if (item.contains("defaultDisplayType") && item["defaultDisplayType"].is_string()) {
+            const std::string display = item["defaultDisplayType"].get<std::string>();
+            if (!display.empty()) {
+                tagDefaultDisplay[tag] = display;
+            }
+        }
+        // 展示属性名：输出报告属性名称列使用（可缺省，缺省时展示 propertyName 本身）
+        if (item.contains("displayPropertyName") && item["displayPropertyName"].is_string()) {
+            const std::string display = item["displayPropertyName"].get<std::string>();
+            if (!display.empty()) {
+                tagDisplayProperty[tag] = display;
+            }
+        }
+        // 属性边函数名前缀匹配：继承链未命中时的回退分类（可缺省）
+        std::vector<FuncPropMatch> funcMatches = ParseFuncPropMatches(item);
+        if (!funcMatches.empty()) {
+            tagFuncMatches[tag] = std::move(funcMatches);
+        }
     }
     return parsed;
 }
 
-void PropertyTagStage::LoadPropertyTagConfig()
+// 内置默认：配置文件缺失/解析失败/tags 为空时的兜底，与随包 jsleak_config.json 对应
+static void ApplyBuiltInDefaults(std::unordered_map<std::string, std::vector<BaseClassInfo>>& tagBases,
+    std::unordered_map<std::string, std::string>& tagDefaults,
+    std::unordered_map<std::string, std::string>& tagDisplayProperty,
+    std::unordered_map<std::string, std::vector<FuncPropMatch>>& tagFuncMatches,
+    std::string& defaultDisplayType)
 {
-    // 内置默认：配置文件缺失或解析失败时兜底
     static const std::unordered_map<std::string, std::vector<BaseClassInfo>> DEFAULTS = {
         {"isDeleting_", {{"ViewBuildNodeBase", "Component"}}},
         {"_isDisposed", {{"BuilderNode", "BuilderNode"}, {"RenderNode", "RenderNode"}, {"FrameNode", "FrameNode"}}},
         {"isDestroyed", {{"Ability", "Ability"}, {"Window", "Window"}}},
+        // markLifecycleEnded 标记的自定义对象：类名任意，无基类可配
+        {"__ohosDfxJsLeakMarker", {}},
+    };
+    static const std::unordered_map<std::string, std::string> TAG_DEFAULTS = {
+        {"__ohosDfxJsLeakMarker", "jsleakwatcher"},
+    };
+    static const std::unordered_map<std::string, std::string> TAG_DISPLAY_PROP = {
+        {"__ohosDfxJsLeakMarker", "isReleased"},
+    };
+    static const std::unordered_map<std::string, std::vector<FuncPropMatch>> TAG_FUNC_MATCHES = {
+        // JsWindow 是 napi_create_object 裸对象：无类名可循，靠绑定的 JsWindow.* 函数属性名归类
+        {"isDestroyed", {{"JsWindow.", "Window"}}},
     };
     constexpr const char* DEFAULT_DISPLAY_TYPE = "Others";
 
-    const std::string rel = "config/jsleak/jsleak_config.json";
+    tagBases = DEFAULTS;
+    tagDefaults = TAG_DEFAULTS;
+    tagDisplayProperty = TAG_DISPLAY_PROP;
+    tagFuncMatches = TAG_FUNC_MATCHES;
+    defaultDisplayType = DEFAULT_DISPLAY_TYPE;
+}
 
-    // 固定目录：可执行文件同级的 config/jsleak/jsleak_config.json
+// 配置文件路径：可执行文件同级 config/jsleak/jsleak_config.json（固定目录）
+static std::string ResolveConfigPath(const std::string& rel)
+{
     std::string configPath;
     const std::string exeDir = platform::GetExecutableDir();
     if (!exeDir.empty()) {
         configPath = platform::JoinPath(exeDir, rel);
     }
+    return configPath;
+}
 
-    if (configPath.empty() || !platform::FileExists(configPath)) {
-        propertyTagBaseClasses = DEFAULTS;
-        defaultDisplayType = DEFAULT_DISPLAY_TYPE;
+void PropertyTagStage::LoadPropertyTagConfig()
+{
+    ApplyBuiltInDefaults(propertyTagBaseClasses, propertyTagDefaultDisplay,
+        propertyTagDisplayProperty, propertyTagFuncMatches, defaultDisplayType);
+
+    const std::string configPath = ResolveConfigPath("config/jsleak/jsleak_config.json");
+    if (!platform::FileExists(configPath)) {
         return;
     }
 
@@ -362,22 +511,24 @@ void PropertyTagStage::LoadPropertyTagConfig()
         }
 
         if (root && root->contains("tags") && (*root)["tags"].is_array()) {
-            auto parsed = ParsePropertyTagEntries(*root);
-            propertyTagBaseClasses = parsed.empty() ? DEFAULTS : std::move(parsed);
-        } else {
-            propertyTagBaseClasses = DEFAULTS;
+            auto parsed = ParsePropertyTagEntries(*root, propertyTagDefaultDisplay,
+                propertyTagDisplayProperty, propertyTagFuncMatches);
+            if (parsed.empty()) {
+                ApplyBuiltInDefaults(propertyTagBaseClasses, propertyTagDefaultDisplay,
+                    propertyTagDisplayProperty, propertyTagFuncMatches, defaultDisplayType);
+            } else {
+                propertyTagBaseClasses = std::move(parsed);
+            }
         }
 
         // 默认展示类型（可缺省）
         if (root && root->contains("defaultDisplayType") && (*root)["defaultDisplayType"].is_string()) {
             defaultDisplayType = (*root)["defaultDisplayType"].get<std::string>();
-        } else {
-            defaultDisplayType = DEFAULT_DISPLAY_TYPE;
         }
     } catch (const std::exception& e) {
         log::Logw("Warning: Failed to parse property tag config: ", e.what());
-        propertyTagBaseClasses = DEFAULTS;
-        defaultDisplayType = DEFAULT_DISPLAY_TYPE;
+        ApplyBuiltInDefaults(propertyTagBaseClasses, propertyTagDefaultDisplay,
+            propertyTagDisplayProperty, propertyTagFuncMatches, defaultDisplayType);
     }
 }
 

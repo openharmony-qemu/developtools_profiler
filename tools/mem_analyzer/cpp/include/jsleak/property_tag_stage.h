@@ -32,6 +32,15 @@ struct BaseClassInfo {
 };
 
 /**
+ * 属性边函数名匹配：目标节点名以 prefix 开头时按该条目归类。
+ * 用于 NAPI 裸对象（如 JsWindow，napi_create_object 创建、无类名可循）的回退分类。
+ */
+struct FuncPropMatch {
+    std::string prefix;
+    std::string displayType;
+};
+
+/**
  * 属性标签泄漏分析阶段：沿节点出边查找 isDeleting_ / _isDisposed / isDestroyed
  * 等「已销毁」标签，命中后沿继承链确定关注类型（concernType），聚合为可疑对象列表。
  * 与引用链阶段互不相干，独立持有自己的状态与配置。
@@ -65,6 +74,9 @@ private:
 
     std::unordered_map<std::string, PropertyTagObjInfo> propertyTagObjs;
     std::unordered_map<std::string, std::vector<BaseClassInfo>> propertyTagBaseClasses;  // 属性标签 → 目标组件基类（包含匹配）
+    std::unordered_map<std::string, std::string> propertyTagDefaultDisplay;  // 属性标签 → 默认展示类型（未命中基类时用）
+    std::unordered_map<std::string, std::string> propertyTagDisplayProperty; // 属性标签 → 展示属性名（如 __ohosDfxJsLeakMarker → isReleased）
+    std::unordered_map<std::string, std::vector<FuncPropMatch>> propertyTagFuncMatches; // 属性标签 → 属性边函数名前缀匹配
     std::string defaultDisplayType;       // 未命中任何基类时的展示类型（默认「其他」）
     std::unordered_set<uint32_t> jsleakHashSet;
 };
