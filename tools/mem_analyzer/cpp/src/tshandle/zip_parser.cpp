@@ -94,7 +94,7 @@ static std::string FindFileInDir(const std::string& dir, const std::string& ext,
             return matched;
         }
     }
-    // Also search subdirectories
+    // 顶层未命中 → 递归搜索子目录（同名成员取先序者）
     for (const auto& entry : fs::recursive_directory_iterator(dirPath)) {
         std::string matched = MatchFileEntry(entry, ext, namePrefix);
         if (!matched.empty()) {
@@ -119,7 +119,7 @@ static std::string FindHtraceFileInDir(
             }
         }
     }
-    // Also search subdirectories
+    // 顶层未命中 → 递归搜索子目录（同名成员取先序者）
     for (const auto& entry : fs::recursive_directory_iterator(dirPath)) {
         if (entry.is_regular_file()) {
             auto path = PathToUtf8(entry.path());

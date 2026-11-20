@@ -17,6 +17,7 @@
 #include "config.h"
 #include "utils/file_utils.h"
 #include "utils/logger.h"
+#include "utils/string_utils.h"
 #include "utils/terminal_style.h"
 #include "utils/timer.h"
 #include <fstream>
@@ -36,45 +37,6 @@ using json = nlohmann::ordered_json;
 // ============================================================================
 
 namespace {
-
-constexpr size_t HEX_PREFIX_LEN = 2;
-
-// ---------------------------------------------------------------------------
-//  normalize_addr — strip 0x prefix, validate hex, lowercase without leading zeros
-// ---------------------------------------------------------------------------
-
-static std::string NormalizeAddr(const std::string& raw)
-{
-    std::string s = raw;
-    // trim whitespace
-    size_t start = s.find_first_not_of(" \t\r\n");
-    if (start == std::string::npos) {
-        return "";
-    }
-    s = s.substr(start);
-    // remove 0x or 0X prefix
-    if (s.size() >= HEX_PREFIX_LEN && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
-        s = s.substr(HEX_PREFIX_LEN);
-    }
-    if (s.empty()) {
-        return "";
-    }
-    // check valid hex
-    for (char c : s) {
-        if (!std::isxdigit(static_cast<unsigned char>(c))) {
-            return "";
-        }
-    }
-    // parse with stoull and convert to lowercase hex (no leading zeros)
-    try {
-        unsigned long long val = std::stoull("0x" + s, nullptr, 16);
-        std::ostringstream oss;
-        oss << std::hex << val;
-        return oss.str();
-    } catch (...) {
-        return "";
-    }
-}
 
 // ---------------------------------------------------------------------------
 //  BuildNativeRefResult — local struct (avoids conflict with heap_snapshot.h)
@@ -129,7 +91,7 @@ static BuildNativeRefResult BuildNativeRef(
             continue;
         }
         for (const auto& raw : *cs.existingAddrs) {
-            std::string key = NormalizeAddr(raw);
+            std::string key = mem_analyzer::NormalizeAddr(raw);
             if (key.empty()) {
                 result.invalidCount++;
                 result.invalidDetailAddrs.push_back(raw);
