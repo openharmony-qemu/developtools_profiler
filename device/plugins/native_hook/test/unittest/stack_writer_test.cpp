@@ -18,6 +18,7 @@
 #include <sys/mman.h>
 #include <sys/syscall.h>
 
+#include "async_stack.h"
 #include "stack_writer.h"
 #include "logging.h"
 
@@ -691,5 +692,30 @@ HWTEST_F(StackWriterTest, WriteWithExtraDataTimeoutMultiSmbFalseTest, TestSize.L
     EXPECT_FALSE(CheckBuffer(buffer1, sizeof(buffer1)));
     EXPECT_FALSE(CheckBuffer(buffer2, sizeof(buffer2)));
     EXPECT_FALSE(CheckBuffer(buffer3, sizeof(buffer3)));
+}
+
+/**
+ * @tc.name: SampleModeExchangeTest
+ * @tc.desc: test sample mode is set to FULL on construct and restored on destruct.
+ * @tc.type: FUNC
+ */
+HWTEST_F(StackWriterTest, SampleModeExchangeTest, TestSize.Level0)
+{
+    const std::string uniqueStackTableName = "unique_stack_table";
+    SampleMode before = DfxExchangeSampleMode(SAMPLE_MODE_NONE);
+    DfxExchangeSampleMode(before);
+    {
+        auto writer = std::make_shared<StackWriter>(uniqueStackTableName, SMB_SIZE, g_smbFd, -1);
+        SampleMode during = DfxExchangeSampleMode(SAMPLE_MODE_NONE);
+        DfxExchangeSampleMode(during);
+#if defined(__aarch64__)
+        EXPECT_EQ(during, SAMPLE_MODE_FULL);
+#endif
+    }
+    SampleMode after = DfxExchangeSampleMode(SAMPLE_MODE_NONE);
+    DfxExchangeSampleMode(after);
+#if defined(__aarch64__)
+    EXPECT_EQ(after, before);
+#endif
 }
 } // namespace

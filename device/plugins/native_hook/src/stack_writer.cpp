@@ -44,6 +44,7 @@ StackWriter::StackWriter(std::string name,
                 PROFILER_LOG_ERROR(LOG_CORE, "StackWriter GetMMapBase failed");
             } else {
                 DfxInitProfilerAsyncStack(memoryPoint, size);
+                lastSampleMode_ = DfxExchangeSampleMode(SAMPLE_MODE_FULL);
             }
         }
         eventNotifier_ = nullptr;
@@ -67,6 +68,7 @@ StackWriter::~StackWriter()
         ShareMemoryAllocator::GetInstance().ReleaseMemoryBlockRemote(pluginName_);
         auto table = OHOS::HiviewDFX::UniqueStackTable::Instance();
         table->SwitchExternalBuffer(nullptr, 0);
+        DfxExchangeSampleMode(lastSampleMode_);
         shareMemoryBlock_ = nullptr;
     } else if (useFileCache_) {
         cacheFileWriter_ = nullptr;

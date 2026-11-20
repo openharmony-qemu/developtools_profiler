@@ -516,7 +516,7 @@ static void inline __attribute__((always_inline)) CollectNestedAsyncStack(AsyncS
 {
 #ifdef __aarch64__
     asyncData.asyncStackId = DfxGetSubmitterStackId();
-    if (asyncData.asyncStackId == 0) {
+    if (GetAsyncStackMode() == MODE_CHAINED_STACKTRACE) {
         DfxAsyncCtx asyncCtxBuffer[MAX_ASYNC_CHAIN_LAYERS];
         int count = GetCurrentChainedAsyncContext(asyncCtxBuffer, MAX_ASYNC_CHAIN_LAYERS);
         if (count > 0) {

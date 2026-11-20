@@ -22,6 +22,7 @@
 #include <memory>
 #include <string>
 #include <mutex>
+#include "async_stack.h"
 #include "event_notifier.h"
 #include "share_memory_block.h"
 #include "writer.h"
@@ -62,6 +63,7 @@ private:
     std::string pluginName_;
     bool blocked_ = false;
     bool useFileCache_ = false;
+    SampleMode lastSampleMode_ = SAMPLE_MODE_FULL;
     std::shared_ptr<ShareMemoryBlock> shareMemoryBlock_ = nullptr;
     std::shared_ptr<CacheFileWriter> cacheFileWriter_ = nullptr;
     EventNotifierPtr eventNotifier_ = nullptr;
