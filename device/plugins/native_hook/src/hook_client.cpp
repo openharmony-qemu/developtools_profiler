@@ -1063,6 +1063,9 @@ static bool RefreshMmapRawData(StackRawData &rawdata, int prot, int flags, int f
             if (!ohos_set_filter_size(length, nullptr)) {
                 return false;
             }
+            if (isAshmem && HookGuard::ShouldSample(length, g_sampleKey)) {
+                return true;
+            }
             rawdata.type = MEMORY_USING_MSG;
             FillNodeInfo(rawdata);
         }
