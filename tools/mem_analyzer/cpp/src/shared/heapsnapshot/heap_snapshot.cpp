@@ -572,21 +572,37 @@ const std::string& HeapSnapshot::GetExtendedNodeName(uint32_t nodeIndex) const
 
         extNames_.resize(static_cast<size_t>(nodeCount));
         const int threadCount = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
-        if (threadCount <= 0) {
-            return;
-        }
         const int n = nodeCount;
         std::vector<std::thread> workers;
-        workers.reserve(threadCount);
-        for (int t = 0; t < threadCount; ++t) {
-            const int b = static_cast<int>((static_cast<long long>(n) * t) / threadCount);
-            const int e = static_cast<int>((static_cast<long long>(n) * (t + 1)) / threadCount);
-            workers.emplace_back([this, b, e]() {
-                BuildExtNamesRange(static_cast<uint32_t>(b), static_cast<uint32_t>(e));
-            });
+        bool parallelOk = false;
+        try {
+            workers.reserve(threadCount);
+            for (int t = 0; t < threadCount; ++t) {
+                const int b = static_cast<int>((static_cast<long long>(n) * t) / threadCount);
+                const int e = static_cast<int>((static_cast<long long>(n) * (t + 1)) / threadCount);
+                workers.emplace_back([this, b, e]() {
+                    BuildExtNamesRange(static_cast<uint32_t>(b), static_cast<uint32_t>(e));
+                });
+            }
+            for (auto& w : workers) {
+                w.join();
+            }
+            parallelOk = true;
+        } catch (const std::exception& e) {
+            // 线程创建失败（如 Docker seccomp 拦截 clone3 返回 EPERM）：
+            // 先 join 所有已创建的线程（joinable 线程析构会 std::terminate），
+            // 再退回单线程处理全部节点。
+            for (auto& w : workers) {
+                if (w.joinable()) {
+                    w.join();
+                }
+            }
+            log::Logw("Warning: parallel ext_names build failed (", e.what(),
+                      "), falling back to single-threaded mode.");
         }
-        for (auto& w : workers) {
-            w.join();
+
+        if (!parallelOk) {
+            BuildExtNamesRange(0, static_cast<uint32_t>(n));
         }
 
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(

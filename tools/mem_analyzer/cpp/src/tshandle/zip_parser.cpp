@@ -221,7 +221,7 @@ static ZipFileLocations LocateZipFiles(const std::string& unzipDir)
         log::Logw("  Warning: No .rawheap file found in ZIP");
     }
     if (loc.addrPath.empty()) {
-        log::Logw("  Warning: No js_map file (.binpb/.txt) found in ZIP");
+        log::Logw("  Warning: No addr file found in ZIP");
     }
     log::Logi("    Found: ", platform::Basename(loc.htracePath),
         (!loc.rawheapPath.empty() ? ", " + platform::Basename(loc.rawheapPath) : ""),

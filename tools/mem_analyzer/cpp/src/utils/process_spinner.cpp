@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 #include "utils/process_spinner.h"
+#include "utils/logger.h"
 #include "utils/terminal_style.h"
 #include <iostream>
 #include <iomanip>
@@ -30,7 +31,13 @@ ProcessSpinner::ProcessSpinner(const std::string& description)
       start_(std::chrono::steady_clock::now())
 {
     if (style::IsTty()) {
-        thread_ = std::thread(&ProcessSpinner::Run, this);
+        try {
+            thread_ = std::thread(&ProcessSpinner::Run, this);
+        } catch (const std::exception& e) {
+            // 线程创建失败（如 Docker seccomp 拦截 clone3）：不创建 spinner 线程，
+            // Done() 会跳过 join 直接打印结果，不影响功能。
+            log::Logw("Warning: spinner thread creation failed (", e.what(), ")");
+        }
     }
 }
 
