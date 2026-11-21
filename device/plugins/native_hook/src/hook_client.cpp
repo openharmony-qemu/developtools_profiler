@@ -1345,9 +1345,14 @@ inline void SendDmaCloseData(T& data, unsigned long long mask, void* addr,
         param.stackSize, reinterpret_cast<uint64_t>(data.addr) % g_sharedMemCount);
 }
 
-static bool ShouldSkipRestraceSample(unsigned long long combineVal, void* addr, size_t size, bool isUsing)
+static bool ShouldSkipRestraceSample(unsigned long long mask, unsigned long long combineVal,
+    void* addr, size_t size, bool isUsing)
 {
-    constexpr unsigned long long sampleMask = RES_GPU_MASK | RES_DMABUF_MASK | RES_ASHMEM_MASK;
+    if (mask == RES_FD_MASK) {
+        return false;
+    }
+    constexpr unsigned long long sampleMask =
+        RES_GPU_MASK | RES_DMABUF_MASK | RES_FD_DMABUF | RES_ASHMEM_MASK | RES_FD_ASHMEM;
     if (!(combineVal & sampleMask)) {
         return false;
     }
@@ -1395,7 +1400,7 @@ void __attribute__((noinline)) hook_restrace(unsigned long long mask,
         !ohos_set_filter_size(size, nullptr)) {
         return;
     }
-    if (ShouldSkipRestraceSample(combineVal, addr, size, isUsing)) {
+    if (ShouldSkipRestraceSample(mask, combineVal, addr, size, isUsing)) {
         return;
     }
 

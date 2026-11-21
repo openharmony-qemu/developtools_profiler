@@ -460,6 +460,147 @@ HWTEST_F(HookClientExternTest, HookRestraceTest, TestSize.Level0)
 }
 
 /**
+ * @tc.name: RestraceCloseEventNotSampledByDmaMask
+ * @tc.desc: Verify close() events (mask=RES_FD_MASK) bypass sampling when DMA
+ *           tracing enabled and sampleInterval set. F-4 guard: mask==RES_FD_MASK
+ *           returns false in ShouldSkipRestraceSample, preventing close() events
+ *           from being dropped by sampling.
+ * @tc.type: FUNC
+ */
+HWTEST_F(HookClientExternTest, RestraceCloseEventNotSampledByDmaMask, TestSize.Level1)
+{
+    std::vector<int> typeVec;
+    std::vector<int> sizeVec;
+    StartMock(typeVec, sizeVec);
+
+    g_clientConfig.memtraceEnable = true;
+    g_clientConfig.isSaMode = false;
+    g_clientConfig.traceMask = RES_FD_DMABUF | RES_DMABUF_MASK;
+    g_clientConfig.sampleInterval = 384;
+
+    constexpr int iterations = 10;
+    for (int i = 0; i < iterations; ++i) {
+        ohos_malloc_hook_restrace(RES_FD_MASK, reinterpret_cast<void*>(0x2000 + i),
+            FD_SIZE, TAG_RES_FD_ALL, false);
+    }
+
+    constexpr size_t expectedEvents = iterations * 2;
+    EXPECT_EQ(typeVec.size(), expectedEvents);
+    for (size_t i = 0; i < typeVec.size(); ++i) {
+        EXPECT_EQ(typeVec[i], MEMORY_UNUSING_MSG);
+    }
+
+    g_clientConfig.sampleInterval = 0;
+    g_clientConfig.traceMask = 0;
+    g_clientConfig.memtraceEnable = false;
+}
+
+/**
+ * @tc.name: RestraceFdDmaBufSampledWithInterval
+ * @tc.desc: Verify RES_FD_DMABUF events enter sampling when sampleInterval set.
+ *           F-4 fix: RES_FD_DMABUF added to sampleMask; events subject to
+ *           ShouldSample, producing mixed sent/skipped results.
+ * @tc.type: FUNC
+ */
+HWTEST_F(HookClientExternTest, RestraceFdDmaBufSampledWithInterval, TestSize.Level1)
+{
+    std::vector<int> typeVec;
+    std::vector<int> sizeVec;
+    StartMock(typeVec, sizeVec);
+
+    g_clientConfig.memtraceEnable = true;
+    g_clientConfig.isSaMode = false;
+    g_clientConfig.traceMask = RES_FD_DMABUF;
+    g_clientConfig.sampleInterval = 384;
+
+    constexpr int iterations = 1000;
+    constexpr size_t allocBase = 256;
+    for (int i = 0; i < iterations; ++i) {
+        ohos_malloc_hook_restrace(RES_FD_DMABUF, reinterpret_cast<void*>(0x3000 + i),
+            allocBase + i, TAG_RES_FD_DMABUF, true);
+    }
+
+    EXPECT_GT(typeVec.size(), 0u);
+    EXPECT_LT(typeVec.size(), static_cast<size_t>(iterations));
+    for (size_t i = 0; i < typeVec.size(); ++i) {
+        EXPECT_EQ(typeVec[i], MEMORY_USING_MSG);
+    }
+
+    g_clientConfig.sampleInterval = 0;
+    g_clientConfig.traceMask = 0;
+    g_clientConfig.memtraceEnable = false;
+}
+
+/**
+ * @tc.name: RestraceCloseEventNotSampledByAshmemMask
+ * @tc.desc: Verify close() events (mask=RES_FD_MASK) bypass sampling when Ashmem
+ *           tracing enabled and sampleInterval set. F-4 guard.
+ * @tc.type: FUNC
+ */
+HWTEST_F(HookClientExternTest, RestraceCloseEventNotSampledByAshmemMask, TestSize.Level1)
+{
+    std::vector<int> typeVec;
+    std::vector<int> sizeVec;
+    StartMock(typeVec, sizeVec);
+
+    g_clientConfig.memtraceEnable = true;
+    g_clientConfig.isSaMode = false;
+    g_clientConfig.traceMask = RES_FD_ASHMEM | RES_ASHMEM_MASK;
+    g_clientConfig.sampleInterval = 384;
+
+    constexpr int iterations = 10;
+    for (int i = 0; i < iterations; ++i) {
+        ohos_malloc_hook_restrace(RES_FD_MASK, reinterpret_cast<void*>(0x4000 + i),
+            FD_SIZE, TAG_RES_FD_ALL, false);
+    }
+
+    EXPECT_EQ(typeVec.size(), static_cast<size_t>(iterations));
+    for (size_t i = 0; i < typeVec.size(); ++i) {
+        EXPECT_EQ(typeVec[i], MEMORY_UNUSING_MSG);
+    }
+
+    g_clientConfig.sampleInterval = 0;
+    g_clientConfig.traceMask = 0;
+    g_clientConfig.memtraceEnable = false;
+}
+
+/**
+ * @tc.name: RestraceFdAshmemSampledWithInterval
+ * @tc.desc: Verify RES_FD_ASHMEM events enter sampling when sampleInterval set.
+ *           F-4 fix: RES_FD_ASHMEM added to sampleMask; events subject to
+ *           ShouldSample, producing mixed sent/skipped results.
+ * @tc.type: FUNC
+ */
+HWTEST_F(HookClientExternTest, RestraceFdAshmemSampledWithInterval, TestSize.Level1)
+{
+    std::vector<int> typeVec;
+    std::vector<int> sizeVec;
+    StartMock(typeVec, sizeVec);
+
+    g_clientConfig.memtraceEnable = true;
+    g_clientConfig.isSaMode = false;
+    g_clientConfig.traceMask = RES_FD_ASHMEM;
+    g_clientConfig.sampleInterval = 384;
+
+    constexpr int iterations = 1000;
+    constexpr size_t allocBase = 256;
+    for (int i = 0; i < iterations; ++i) {
+        ohos_malloc_hook_restrace(RES_FD_ASHMEM, reinterpret_cast<void*>(0x5000 + i),
+            allocBase + i, TAG_RES_FD_ASHMEM, true);
+    }
+
+    EXPECT_GT(typeVec.size(), 0u);
+    EXPECT_LT(typeVec.size(), static_cast<size_t>(iterations));
+    for (size_t i = 0; i < typeVec.size(); ++i) {
+        EXPECT_EQ(typeVec[i], MEMORY_USING_MSG);
+    }
+
+    g_clientConfig.sampleInterval = 0;
+    g_clientConfig.traceMask = 0;
+    g_clientConfig.memtraceEnable = false;
+}
+
+/**
  * @tc.name: native hook
  * @tc.desc: Test HookResTraceMoveTest process.
  * @tc.type: FUNC
