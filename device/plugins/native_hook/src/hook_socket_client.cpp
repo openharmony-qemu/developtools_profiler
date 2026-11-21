@@ -487,7 +487,9 @@ bool HookSocketClient::ProtocolProc(SocketContext &context, uint32_t pnum, const
     }
     ClientConfig clientConfig;
     ConvertClientConfigFromIpc(clientConfigIpc, clientConfig);
-    return ApplyClientConfig(context, clientConfig);
+    bool ret = ApplyClientConfig(context, clientConfig);
+    NotifyHookConnectDone();
+    return ret;
 }
 
 bool HookSocketClient::GetAndSendMemLeakInfo()

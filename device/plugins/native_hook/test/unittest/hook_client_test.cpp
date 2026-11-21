@@ -44,7 +44,7 @@ public:
 HWTEST_F(NativeHookTest, NormalMallocHookTest, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
 
     void* mallocBlack = ohos_malloc_hook_malloc(SIZE);
     EXPECT_NE(mallocBlack, nullptr);
@@ -54,7 +54,7 @@ HWTEST_F(NativeHookTest, NormalMallocHookTest, TestSize.Level0)
     EXPECT_TRUE(ohos_malloc_hook_on_end());
 
     SystemSetParameter(MEM_FILTER.c_str(), "1,3");
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     void* mallocBlack2 = ohos_malloc_hook_malloc(SIZE);
     EXPECT_NE(mallocBlack2, nullptr);
 
@@ -63,7 +63,7 @@ HWTEST_F(NativeHookTest, NormalMallocHookTest, TestSize.Level0)
     EXPECT_TRUE(ohos_malloc_hook_on_end());
 
     SystemSetParameter(MEM_FILTER.c_str(), "0,0");
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     void* mallocBlack3 = ohos_malloc_hook_malloc(SIZE);
     EXPECT_NE(mallocBlack3, nullptr);
 
@@ -72,7 +72,7 @@ HWTEST_F(NativeHookTest, NormalMallocHookTest, TestSize.Level0)
     EXPECT_TRUE(ohos_malloc_hook_on_end());
 
     SystemSetParameter(MEM_FILTER.c_str(), "2048,4096");
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     void* mallocBlack4 = ohos_malloc_hook_malloc(SIZE);
     EXPECT_NE(mallocBlack4, nullptr);
 
@@ -80,7 +80,7 @@ HWTEST_F(NativeHookTest, NormalMallocHookTest, TestSize.Level0)
 
     EXPECT_TRUE(ohos_malloc_hook_on_end());
     SystemSetParameter(MEM_FILTER.c_str(), "0");
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     void* mallocBlack5 = ohos_malloc_hook_malloc(SIZE);
     EXPECT_NE(mallocBlack5, nullptr);
 
@@ -98,7 +98,7 @@ HWTEST_F(NativeHookTest, NormalMallocHookTest, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookReallocTest, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
 
     void* mallocBlack = ohos_malloc_hook_malloc(SIZE);
     EXPECT_NE(mallocBlack, nullptr);
@@ -109,7 +109,7 @@ HWTEST_F(NativeHookTest, NormalHookReallocTest, TestSize.Level0)
 
     EXPECT_TRUE(ohos_malloc_hook_on_end());
 
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     void* mallocBlack2 = ohos_malloc_hook_malloc(SIZE);
     EXPECT_NE(mallocBlack2, nullptr);
     void* reallocBlack2 = ohos_malloc_hook_realloc(mallocBlack2, SIZE);
@@ -129,7 +129,7 @@ HWTEST_F(NativeHookTest, NormalHookReallocTest, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookCallocTest, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
 
     void* callocBlack = ohos_malloc_hook_calloc(SIZE, RESIZE);
     EXPECT_NE(callocBlack, nullptr);
@@ -138,7 +138,7 @@ HWTEST_F(NativeHookTest, NormalHookCallocTest, TestSize.Level0)
 
     EXPECT_TRUE(ohos_malloc_hook_on_end());
 
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     void* callocBlack2 = ohos_malloc_hook_calloc(0, RESIZE);
     EXPECT_NE(callocBlack2, nullptr);
 
@@ -156,7 +156,7 @@ HWTEST_F(NativeHookTest, NormalHookCallocTest, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookVallocTest, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
 
     void* vallocBlack = ohos_malloc_hook_valloc(SIZE);
     EXPECT_EQ(vallocBlack, nullptr);
@@ -175,7 +175,7 @@ HWTEST_F(NativeHookTest, NormalHookVallocTest, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookMemtraceTest, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     char* mem = new char[1];
     ohos_malloc_hook_memtrace(mem, 1, TAG_RES_GPU_VK, true);
     ohos_malloc_hook_memtrace(mem, 1, TAG_RES_GPU_VK, false);
@@ -192,7 +192,7 @@ HWTEST_F(NativeHookTest, NormalHookMemtraceTest, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookRestraceTest001, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     char* mem = new char[1];
     ohos_malloc_hook_restrace(RES_GPU_VK, mem, 1, TAG_RES_GPU_VK, true);
     ohos_malloc_hook_restrace(RES_GPU_VK, mem, 1, TAG_RES_GPU_VK, false);
@@ -210,7 +210,7 @@ HWTEST_F(NativeHookTest, NormalHookRestraceTest001, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookRestraceTest002, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     char* mem = new char[1];
     ohos_malloc_hook_restrace(RES_FD_OPEN, mem, 1, TAG_RES_FD_OPEN, true);
     ohos_malloc_hook_restrace(RES_FD_OPEN, mem, 1, TAG_RES_FD_OPEN, false);
@@ -228,7 +228,7 @@ HWTEST_F(NativeHookTest, NormalHookRestraceTest002, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookRestraceTest003, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     char* mem = new char[1];
     ohos_malloc_hook_restrace(RES_THREAD_PTHREAD, mem, 1, TAG_RES_THREAD_PTHREAD, true);
     ohos_malloc_hook_restrace(RES_THREAD_PTHREAD, mem, 1, TAG_RES_THREAD_PTHREAD, false);
@@ -246,7 +246,7 @@ HWTEST_F(NativeHookTest, NormalHookRestraceTest003, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookRestraceTest004, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     char* mem = new char[1];
     ohos_malloc_hook_restrace(RES_DMABUF_MASK, mem, 1, TAG_RES_DMABUF_MASK, true);
     ohos_malloc_hook_restrace(RES_DMABUF_MASK, mem, 1, TAG_RES_DMABUF_MASK, false);
@@ -263,7 +263,7 @@ HWTEST_F(NativeHookTest, NormalHookRestraceTest004, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookRestraceTest005, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     char* mem = new char[1];
     ohos_malloc_hook_restrace(RES_ARKTS_HEAP_MASK, mem, 1, TAG_RES_ARKTS_HEAP_MASK, true);
     ohos_malloc_hook_restrace(RES_ARKTS_HEAP_MASK, mem, 1, TAG_RES_ARKTS_HEAP_MASK, false);
@@ -280,7 +280,7 @@ HWTEST_F(NativeHookTest, NormalHookRestraceTest005, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookRestraceTest006, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     char* mem = new char[1];
     ohos_malloc_hook_restrace(RES_JS_HEAP_MASK, mem, 1, TAG_RES_JS_HEAP_MASK, true);
     ohos_malloc_hook_restrace(RES_JS_HEAP_MASK, mem, 1, TAG_RES_JS_HEAP_MASK, false);
@@ -297,7 +297,7 @@ HWTEST_F(NativeHookTest, NormalHookRestraceTest006, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookRestraceTest007, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     char* mem = new char[1];
     ohos_malloc_hook_restrace(RES_KOTLIN_HEAP_MASK, mem, 1, TAG_RES_KOTLIN_HEAP_MASK, true);
     ohos_malloc_hook_restrace(RES_KOTLIN_HEAP_MASK, mem, 1, TAG_RES_KOTLIN_HEAP_MASK, false);
@@ -314,7 +314,7 @@ HWTEST_F(NativeHookTest, NormalHookRestraceTest007, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookRestraceTest008, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     char* mem = new char[1];
     ohos_malloc_hook_restrace(RES_RN_HERMES_HEAP, mem, 1, TAG_RES_RN_HERMES_HEAP, true);
     ohos_malloc_hook_restrace(RES_RN_HERMES_HEAP, mem, 1, TAG_RES_RN_HERMES_HEAP, false);
@@ -332,7 +332,7 @@ HWTEST_F(NativeHookTest, NormalHookRestraceTest008, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookRestraceTest009, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     char* mem = new char[1];
     ohos_malloc_hook_restrace(RES_ARK_GLOBAL_HANDLE, mem, 1, TAG_RES_ARK_GLOBAL_HANDLE, true);
     ohos_malloc_hook_restrace(RES_ARK_GLOBAL_HANDLE, mem, 1, TAG_RES_ARK_GLOBAL_HANDLE, false);
@@ -350,7 +350,7 @@ HWTEST_F(NativeHookTest, NormalHookRestraceTest009, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookRestraceTest010, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     char* mem = new char[1];
     ohos_malloc_hook_restrace(RES_VMA_ARKWEB, mem, 1, TAG_RES_VMA_ARKWEB, true);
     ohos_malloc_hook_restrace(RES_VMA_ARKWEB, mem, 1, TAG_RES_VMA_ARKWEB, false);
@@ -368,7 +368,7 @@ HWTEST_F(NativeHookTest, NormalHookRestraceTest010, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookRestraceTest011, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     char* mem = new char[1];
     ohos_malloc_hook_restrace(RES_DART_HEAP, mem, 1, TAG_RES_DART_HEAP, true);
     ohos_malloc_hook_restrace(RES_DART_HEAP, mem, 1, TAG_RES_DART_HEAP, false);
@@ -386,7 +386,7 @@ HWTEST_F(NativeHookTest, NormalHookRestraceTest011, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookRestraceTest012, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     char* mem = new char[1];
     ohos_malloc_hook_restrace(RES_ARKTS_STATIC_HEAP, mem, 1, TAG_RES_ARKTS_STATIC_HEAP, true);
     ohos_malloc_hook_restrace(RES_ARKTS_STATIC_HEAP, mem, 1, TAG_RES_ARKTS_STATIC_HEAP, false);
@@ -403,7 +403,7 @@ HWTEST_F(NativeHookTest, NormalHookRestraceTest012, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookRestraceTest013, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     char* mem = new char[1];
     ohos_malloc_hook_restrace(RES_CHROMIUM_HEAP, mem, 1, TAG_RES_CHROMIUM_HEAP, true);
     ohos_malloc_hook_restrace(RES_CHROMIUM_HEAP, mem, 1, TAG_RES_CHROMIUM_HEAP, false);
@@ -421,7 +421,7 @@ HWTEST_F(NativeHookTest, NormalHookRestraceTest013, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookRestraceTest014, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     char* mem = new char[1];
     ohos_malloc_hook_restrace(RES_VMA_CHROMIUM, mem, 1, TAG_RES_VMA_CHROMIUM, true);
     ohos_malloc_hook_restrace(RES_VMA_CHROMIUM, mem, 1, TAG_RES_VMA_CHROMIUM, false);
@@ -438,7 +438,7 @@ HWTEST_F(NativeHookTest, NormalHookRestraceTest014, TestSize.Level0)
 HWTEST_F(NativeHookTest, ResTraceMoveTest, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     char* oldMem = new char[SIZE];
     char* newMem = new char[RESIZE];
 
@@ -458,7 +458,7 @@ HWTEST_F(NativeHookTest, ResTraceMoveTest, TestSize.Level0)
 HWTEST_F(NativeHookTest, ResTraceFreeRegionTest, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
 
     char* mem = new char[SIZE];
 
@@ -478,7 +478,7 @@ HWTEST_F(NativeHookTest, ResTraceFreeRegionTest, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookRestraceTestKmp, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     char* mem = new char[1];
     ohos_malloc_hook_restrace(RES_KOTLIN_HEAP_MASK, mem, 1, TAG_RES_KOTLIN_HEAP_MASK, true);
     ohos_malloc_hook_restrace(RES_KOTLIN_HEAP_MASK, mem, 1, TAG_RES_KOTLIN_HEAP_MASK, false);
@@ -495,7 +495,7 @@ HWTEST_F(NativeHookTest, NormalHookRestraceTestKmp, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalHookAlignedAllocTest, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
 
     void* alignedAllocBlack = ohos_malloc_hook_aligned_alloc(SIZE, RESIZE);
     EXPECT_NE(alignedAllocBlack, nullptr);
@@ -513,7 +513,7 @@ HWTEST_F(NativeHookTest, NormalHookAlignedAllocTest, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalTest, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
 
     void* mallocBlack = ohos_malloc_hook_malloc(SIZE);
     EXPECT_NE(mallocBlack, nullptr);
@@ -543,7 +543,7 @@ HWTEST_F(NativeHookTest, NormalTest, TestSize.Level0)
 HWTEST_F(NativeHookTest, NormalOtherTest, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
 
     ohos_malloc_hook_finalize();
 
@@ -559,7 +559,7 @@ HWTEST_F(NativeHookTest, NormalOtherTest, TestSize.Level0)
 HWTEST_F(NativeHookTest, FailureTest, TestSize.Level0)
 {
     EXPECT_TRUE(ohos_malloc_hook_initialize(nullptr, nullptr, nullptr));
-    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr));
+    EXPECT_TRUE(ohos_malloc_hook_on_start(nullptr, false));
     EXPECT_TRUE(ohos_malloc_hook_on_end());
     sleep(WAIT_THREAD_TIME);
 }

@@ -97,6 +97,8 @@ constexpr uint32_t MS_PER_SEC = 1000;
 std::shared_ptr<Writer> g_buffWriter;
 const std::string STARTUP = "startup:";
 const std::string PARAM_NAME = "libc.hook_mode";
+const std::string STARTUP_MODE_PARAM_NAME = "libc.hook_mode.startup_mode";
+const std::string STARTUP_MODE_SYNC_VALUE = "Sync";
 const std::string CONTAINER_STARTUP_PARAM_NAME = "hiviewdfx.hiprofiler.container_startup";
 const std::string PRELOAD_NAME = "hiviewdfx.hiprofiler.preload";
 const std::string ARKTS_DIAG_PATH = "const.ark.jsruntime.dfx_library";
@@ -302,6 +304,14 @@ int HookManager::SetStartupParam()
     } else {
         std::string cmd = STARTUP + hookConfig_.process_name();
         ret = SystemSetParameter(PARAM_NAME.c_str(), cmd.c_str());
+        if (hookConfig_.full_analysis_enable()) {
+            int syncRet = SystemSetParameter(STARTUP_MODE_PARAM_NAME.c_str(), STARTUP_MODE_SYNC_VALUE.c_str());
+            if (syncRet < 0) {
+                PROFILER_LOG_WARN(LOG_CORE, "set startup_mode param failed");
+            } else {
+                PROFILER_LOG_INFO(LOG_CORE, "set startup_mode param Sync success");
+            }
+        }
     }
     return ret;
 }
@@ -2342,6 +2352,20 @@ bool HookManager::DestroyPluginSession(const std::vector<uint32_t>& pluginIds)
     return true;
 }
 
+void HookManager::WriteFileEndMarker()
+{
+    if (!hookConfig_.full_analysis_enable() || isSaService_) {
+        return;
+    }
+
+    for (const auto& item : hookCtx_) {
+        if (item != nullptr && item->stackPreprocess != nullptr) {
+            item->stackPreprocess->WriteNativeHookEnd();
+            return;
+        }
+    }
+}
+
 void HookManager::CloseResource()
 {
     if (fpHookData_) {
@@ -2405,6 +2429,7 @@ bool HookManager::StopPluginSession(const std::vector<uint32_t>& pluginIds)
     if (!SetLocalHandle("0")) {
         PROFILER_LOG_WARN(LOG_CORE, "reset preload param failed");
     }
+    WriteFileEndMarker();
     return true;
 }
 
@@ -2427,6 +2452,14 @@ void HookManager::ResetStartupParam(pid_t pid)
         PROFILER_LOG_WARN(LOG_CORE, "set param failed, please reset param(%s)", paramName.c_str());
     } else {
         PROFILER_LOG_INFO(LOG_CORE, "reset param success");
+    }
+    if (hookConfig_.full_analysis_enable()) {
+        int syncRet = SystemSetParameter(STARTUP_MODE_PARAM_NAME.c_str(), "");
+        if (syncRet < 0) {
+            PROFILER_LOG_WARN(LOG_CORE, "reset startup_mode param failed");
+        } else {
+            PROFILER_LOG_INFO(LOG_CORE, "reset startup_mode param success");
+        }
     }
     if (pid > 0) {
         UpdateFreezeExcludedPid(true, pid, getpid());
@@ -2699,6 +2732,7 @@ std::string HookManager::GetCmdArgs(const NativeHookConfig& traceConfig)
     args << "unique_stack_table_size: " << std::to_string(traceConfig.unique_stack_table_size()) << ", ";
     args << "record_accurately: " << (traceConfig.record_accurately() ? "true" : "false") << ", ";
     args << "startup_mode: " << (traceConfig.startup_mode() ? "true" : "false") << ", ";
+    args << "full_analysis_enable: " << (traceConfig.full_analysis_enable() ? "true" : "false") << ", ";
     args << "memtrace_enable: " << (traceConfig.memtrace_enable() ? "true" : "false") << ", ";
     args << "offline_symbolization: " << (traceConfig.offline_symbolization() ? "true" : "false") << ", ";
     args << "callframe_compress: " << (traceConfig.callframe_compress() ? "true" : "false") << ", ";

@@ -31,7 +31,7 @@ public:
     static void SetUpTestCase()
     {
         ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr);
-        ohos_malloc_hook_on_start(nullptr);
+        ohos_malloc_hook_on_start(nullptr, false);
     }
     static void TearDownTestCase()
     {

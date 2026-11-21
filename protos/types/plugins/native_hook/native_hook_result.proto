@@ -213,6 +213,12 @@ message TraceFreeRegionEvent {
     uint64 size = 5;
 }
 
+message NativeHookEnd {
+    uint64 tv_sec = 1;
+    uint64 tv_nsec = 2;
+    uint64 result = 3;
+}
+
 message RecordStatisticsEvent {
     uint32 pid = 1;
     uint32 callstack_id = 2;
@@ -275,6 +281,7 @@ message NativeHookData {
         SMOMapsInfo smo_map = 18;
         TraceMoveEvent trace_move_event = 19;
         TraceFreeRegionEvent trace_free_region_event = 20;
+        NativeHookEnd end_event = 21;
     }
 }
 

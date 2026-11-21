@@ -19,4 +19,5 @@ hiviewdfx.hiprofiler.ffrtprofiler.target=""
 hiviewdfx.hiprofiler.networkprofiler.target=""
 hiviewdfx.hiprofiler.container_startup=""
 libc.hook_mode=""
+libc.hook_mode.startup_mode=""
 hiviewdfx.hiprofiler.preload=0

@@ -58,7 +58,7 @@ bool FuzzMallocHookPrctl(const uint8_t* data, size_t size)
     auto commonOptions = GetCommonPrctlOptions();
     int result1 = -1;
     ohos_malloc_hook_initialize(&__libc_malloc_default_dispatch, nullptr, nullptr);
-    ohos_malloc_hook_on_start(nullptr);
+    ohos_malloc_hook_on_start(nullptr, false);
     void* mallocBlack = ohos_malloc_hook_malloc(1024); // 1024 malloc default value
     for (int opt : commonOptions) {
         result1 = ohos_malloc_hook_prctl(opt, arg2, arg3, arg4, arg5);

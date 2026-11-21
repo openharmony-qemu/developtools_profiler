@@ -17,6 +17,8 @@
 #include <google/protobuf/text_format.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <fstream>
+#include <sstream>
 #include <array>
 #include <cstring>
 #include <variant>
@@ -2626,6 +2628,67 @@ HWTEST_F(StackPreprocessExtTest, SetHookDataMunmapMatchesResTraceAddrAsTraceFree
     EXPECT_EQ(munmapData.events(0).has_trace_free_event(), true);
     EXPECT_EQ(munmapData.events(0).has_munmap_event(), false);
     EXPECT_EQ(preprocess.resTraceAddrMap_.count(0x6000), 0u);
+}
+
+/*
+@tc.name: WriteNativeHookEndSkipsWhenNoWriter
+@tc.desc: test WriteNativeHookEnd skips writing when no output destination is configured.
+@tc.type: FUNC
+*/
+HWTEST_F(StackPreprocessExtTest, WriteNativeHookEndSkipsWhenNoWriter, TestSize.Level0)
+{
+    NativeHookConfig hookConfig;
+    StackPreprocess preprocess(nullptr, hookConfig, 0);
+    // No writer / resultWriter / fpHookData configured.
+    preprocess.WriteNativeHookEnd();
+    EXPECT_EQ(preprocess.writer_, nullptr);
+    EXPECT_EQ(preprocess.resultWriter_, nullptr);
+    EXPECT_EQ(preprocess.fpHookData_, nullptr);
+    EXPECT_TRUE(std::holds_alternative<BatchNativeHookData>(preprocess.stackData_));
+    EXPECT_EQ(std::get<BatchNativeHookData>(preprocess.stackData_).events_size(), 0);
+}
+
+/*
+@tc.name: WriteNativeHookEndWritesEndEvent
+@tc.desc: test WriteNativeHookEnd writes a NativeHookEnd event with result/timestamp.
+@tc.type: FUNC
+*/
+HWTEST_F(StackPreprocessExtTest, WriteNativeHookEndWritesEndEvent, TestSize.Level0)
+{
+    const std::string filePath = "/data/local/tmp/write_native_hook_end_test.htrace";
+    NativeHookConfig hookConfig;
+    StackPreprocess preprocess(nullptr, hookConfig, 0);
+    constexpr size_t bufferSize = 1024 * 1024;
+    preprocess.buffer_ = std::make_unique<uint8_t[]>(bufferSize);
+    preprocess.bufferSize_ = bufferSize;
+    preprocess.fpHookData_ = fopen(filePath.c_str(), "w");
+    ASSERT_NE(preprocess.fpHookData_, nullptr) << "Failed to open file for writing";
+    preprocess.isHookStandaloneSerialize_ = true;
+
+    preprocess.WriteNativeHookEnd();
+    fflush(preprocess.fpHookData_);
+    fclose(preprocess.fpHookData_);
+    preprocess.fpHookData_ = nullptr;
+
+    std::ifstream file(filePath);
+    ASSERT_TRUE(file.is_open()) << "Failed to open file for reading";
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    std::string fileContent = buffer.str();
+    ASSERT_FALSE(fileContent.empty()) << "File content is empty, end event was not written";
+
+    ForStandard::BatchNativeHookData parseData;
+    ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(fileContent, &parseData))
+        << "Failed to parse protobuf text format from file";
+    ASSERT_EQ(parseData.events_size(), 1);
+    const auto& event = parseData.events(0);
+    EXPECT_TRUE(event.has_end_event());
+    // HOOK_END_COMPLETE = 1
+    EXPECT_EQ(event.end_event().result(), 1u);
+    EXPECT_GT(event.end_event().tv_sec(), 0u);
+    EXPECT_EQ(event.tv_sec(), event.end_event().tv_sec());
+    EXPECT_EQ(event.tv_nsec(), event.end_event().tv_nsec());
+    std::remove(filePath.c_str());
 }
 
 /*

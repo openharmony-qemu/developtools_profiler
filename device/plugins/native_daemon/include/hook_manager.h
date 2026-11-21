@@ -141,6 +141,7 @@ public:
     // CommandPoller will call the following four interfaces after receiving the command
     bool CreatePluginSession(const std::vector<ProfilerPluginConfig>& config) override;
     bool DestroyPluginSession(const std::vector<uint32_t>& pluginIds) override;
+    void WriteFileEndMarker();
     void CloseResource();
     bool StartPluginSession(const std::vector<uint32_t>& pluginIds,
                             const std::vector<ProfilerPluginConfig>& config, PluginResult& result) override;

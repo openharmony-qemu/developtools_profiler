@@ -67,6 +67,7 @@ public:
     bool StartTakeResults();
     bool StopTakeResults();
     void FinishTraceFile();
+    void WriteNativeHookEnd();
     bool FlushRecordStatistics();
     void FlushRecordApplyAndReleaseMatchData();
     void WaitForFinalSnapshot();
