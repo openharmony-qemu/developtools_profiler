@@ -601,6 +601,42 @@ HWTEST_F(HookClientExternTest, RestraceFdAshmemSampledWithInterval, TestSize.Lev
 }
 
 /**
+ * @tc.name: RestraceDmaBufDupEventNotSampled
+ * @tc.desc: Verify DMA-Buf fd dup events (mask=RES_DMABUF_MASK, size=FD_SIZE,
+ *           isUsing=true) bypass sampling when deferDmaSize is true. size=FD_SIZE
+ *           is a placeholder, not the real buffer size; sampling with size=1 is
+ *           meaningless. Filter check already skips these events via !deferDmaSize;
+ *           sampling check should be consistent.
+ * @tc.type: FUNC
+ */
+HWTEST_F(HookClientExternTest, RestraceDmaBufDupEventNotSampled, TestSize.Level1)
+{
+    std::vector<int> typeVec;
+    std::vector<int> sizeVec;
+    StartMock(typeVec, sizeVec);
+
+    g_clientConfig.memtraceEnable = true;
+    g_clientConfig.isSaMode = false;
+    g_clientConfig.traceMask = RES_DMABUF_MASK;
+    g_clientConfig.sampleInterval = 384;
+
+    constexpr int iterations = 100;
+    for (int i = 0; i < iterations; ++i) {
+        ohos_malloc_hook_restrace(RES_DMABUF_MASK, reinterpret_cast<void*>(0x6000 + i),
+            FD_SIZE, TAG_RES_DMABUF_MASK, true);
+    }
+
+    EXPECT_EQ(typeVec.size(), static_cast<size_t>(iterations));
+    for (size_t i = 0; i < typeVec.size(); ++i) {
+        EXPECT_EQ(typeVec[i], MEMORY_USING_MSG);
+    }
+
+    g_clientConfig.sampleInterval = 0;
+    g_clientConfig.traceMask = 0;
+    g_clientConfig.memtraceEnable = false;
+}
+
+/**
  * @tc.name: native hook
  * @tc.desc: Test HookResTraceMoveTest process.
  * @tc.type: FUNC

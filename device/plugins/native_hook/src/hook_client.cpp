@@ -1400,7 +1400,7 @@ void __attribute__((noinline)) hook_restrace(unsigned long long mask,
         !ohos_set_filter_size(size, nullptr)) {
         return;
     }
-    if (ShouldSkipRestraceSample(mask, combineVal, addr, size, isUsing)) {
+    if (!deferDmaSize && ShouldSkipRestraceSample(mask, combineVal, addr, size, isUsing)) {
         return;
     }
 
