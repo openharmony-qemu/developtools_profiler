@@ -92,16 +92,16 @@ napi_value GetVMRuntimeStat(napi_env env, napi_callback_info info)
 {
     ApiInvokeRecorder apiInvokeRecorder("getVMRuntimeStat");
     std::string param;
-    std::string errMsg;
-    if (!GetTheOnlyStringParam(env, info, param, &errMsg)) {
-        napi_throw_error(env, std::to_string(ErrorCode::PARAMETER_ERROR).c_str(), errMsg.c_str());
+    if (!GetTheOnlyStringParam(env, info, param)) {
+        std::string paramErrorMessage = "Invalid parameter, a string parameter required.";
+        napi_throw_error(env, std::to_string(ErrorCode::PARAMETER_ERROR).c_str(), paramErrorMessage.c_str());
         apiInvokeRecorder.SetErrorCode(ErrorCode::PARAMETER_ERROR);
         return CreateUndefined(env);
     }
     auto vmGCFuncMap = GetVmGcFunctionMap();
     auto target = vmGCFuncMap.find(param);
     if (target == vmGCFuncMap.end()) {
-        std::string paramErrorMessage = "Parameter error. Unknown property.";
+        std::string paramErrorMessage = "Invalid parameter, unknown property.";
         napi_throw_error(env, std::to_string(ErrorCode::PARAMETER_ERROR).c_str(), paramErrorMessage.c_str());
         apiInvokeRecorder.SetErrorCode(ErrorCode::PARAMETER_ERROR);
         return CreateUndefined(env);
