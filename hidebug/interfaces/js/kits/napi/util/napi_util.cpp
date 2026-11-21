@@ -66,64 +66,6 @@ bool MatchValueType(napi_env env, napi_value value, napi_valuetype targetType)
     return valueType == targetType;
 }
 
-std::string NapiTypeToString(napi_env env, napi_value value)
-{
-    napi_valuetype valueType = napi_undefined;
-    if (napi_typeof(env, value, &valueType) != napi_ok) {
-        return "unknown";
-    }
-    switch (valueType) {
-        case napi_undefined: return "undefined";
-        case napi_null: return "null";
-        case napi_boolean: return "boolean";
-        case napi_number: return "number";
-        case napi_string: return "string";
-        case napi_symbol: return "symbol";
-        case napi_object: {
-            bool isArray = false;
-            if (napi_is_array(env, value, &isArray) == napi_ok && isArray) {
-                return "Array";
-            }
-            return "object";
-        }
-        case napi_function: return "function";
-        case napi_bigint: return "bigint";
-        default: return "unknown";
-    }
-}
-
-std::string BuildParamCountErrorMsg(size_t expectCount, size_t actualCount)
-{
-    return "Parameter error. Incorrect parameter count. Expected: " + std::to_string(expectCount) +
-        ",Actual:" + std::to_string(actualCount);
-}
-
-std::string BuildParamTypeMismatchMsg(int index, const std::string& expectedType,
-    napi_env env, napi_value value)
-{
-    return "Parameter error. Param[" + std::to_string(index) + "]typemismatch.Expected:" +
-        expectedType + ", Actual: " + NapiTypeToString(env, value);
-}
-
-std::string BuildRequiredParamMissingMsg(int index)
-{
-    return "Parameter error. Param[" + std::to_string(index) +
-        "] is required, cannot be null or undefined";
-}
-
-std::string BuildObjectPropTypeMismatchMsg(int index, const std::string& propName,
-    const std::string& expectedType, napi_env env, napi_value value)
-{
-    return "Parameter error. Param[" + std::to_string(index) + "]." + propName +
-        " type mismatch. Expected: " + expectedType + ",Actual:" + NapiTypeToString(env, value);
-}
-
-std::string BuildObjectPropRequiredMissingMsg(int index, const std::string& propName)
-{
-    return "Parameter error. Param[" + std::to_string(index) + "]." + propName +
-        " is required, cannot be null or undefined";
-}
-
 bool GetNapiArrayLength(napi_env env, napi_value value, uint32_t& ret)
 {
     bool isArray = false;
@@ -160,12 +102,12 @@ bool GetNapiDoubleValue(napi_env env, napi_value value, double& ret)
 bool GetNapiBoolValue(napi_env env, napi_value value, bool& ret, std::string* errMsg)
 {
     if (!MatchValueType(env, value, napi_boolean)) {
-        if (errMsg != nullptr) { *errMsg = "boolean"; }
+        if (errMsg != nullptr) { *errMsg = "Invalid parameter, type error, should be bool type."; }
         HILOG_ERROR(LOG_CORE, "Type error, should be bool type.");
         return false;
     }
     if (napi_get_value_bool(env, value, &ret) != napi_ok) {
-        if (errMsg != nullptr) { *errMsg = "boolean"; }
+        if (errMsg != nullptr) { *errMsg = "Invalid parameter, get input bool value failed."; }
         HILOG_ERROR(LOG_CORE, "Get input bool value failed.");
         return false;
     }
@@ -175,19 +117,19 @@ bool GetNapiBoolValue(napi_env env, napi_value value, bool& ret, std::string* er
 bool GetNapiStringValue(napi_env env, napi_value value, std::string& ret, size_t maxSize, std::string* errMsg)
 {
     if (!MatchValueType(env, value, napi_string)) {
-        if (errMsg != nullptr) { *errMsg = "string"; }
+        if (errMsg != nullptr) { *errMsg = "Invalid parameter, type error, should be string type."; }
         HILOG_ERROR(LOG_CORE, "Type error, should be string type.");
         return false;
     }
     size_t bufLen = 0;
     napi_status status = napi_get_value_string_utf8(env, value, nullptr, 0, &bufLen);
     if (status != napi_ok) {
-        if (errMsg != nullptr) { *errMsg = "string"; }
+        if (errMsg != nullptr) { *errMsg = "Invalid parameter, get input string param length failed."; }
         HILOG_ERROR(LOG_CORE, "Get input string param length failed.");
         return false;
     }
     if (maxSize > 0 && (bufLen > maxSize || bufLen == 0)) {
-        if (errMsg != nullptr) { *errMsg = "string"; }
+        if (errMsg != nullptr) { *errMsg = "Invalid parameter, input string param length is illegal."; }
         HILOG_ERROR(LOG_CORE, "Input string param length is illegal.");
         return false;
     }
@@ -204,7 +146,7 @@ bool GetNapiObjectProperty(napi_env env, napi_value value, const std::string& pr
     return napi_get_named_property(env, value, propertyName.c_str(), &ret) == napi_ok;
 };
 
-bool GetTheOnlyStringParam(napi_env env, napi_callback_info info, std::string &fileName, std::string* errMsg)
+bool GetTheOnlyStringParam(napi_env env, napi_callback_info info, std::string &fileName)
 {
     size_t argc = ONE_VALUE_LIMIT;
     napi_value argv = nullptr;
@@ -212,17 +154,11 @@ bool GetTheOnlyStringParam(napi_env env, napi_callback_info info, std::string &f
     void *data = nullptr;
     napi_get_cb_info(env, info, &argc, &argv, &thisVar, &data);
     if (argc != ONE_VALUE_LIMIT) {
-        if (errMsg != nullptr) { *errMsg = BuildParamCountErrorMsg(ONE_VALUE_LIMIT, argc); }
         HILOG_ERROR(LOG_CORE, "invalid number = %{public}d of params.", ONE_VALUE_LIMIT);
         return false;
     }
     constexpr int paramLen = 128;
-    if (!GetNapiStringValue(env, argv, fileName, paramLen)) {
-        if (errMsg != nullptr) { *errMsg = BuildParamTypeMismatchMsg(0, "string", env, argv); }
-        HILOG_ERROR(LOG_CORE, "Type error, should be string type.");
-        return false;
-    }
-    return true;
+    return GetNapiStringValue(env, argv, fileName, paramLen);
 }
 
 std::string GetFileNameParam(napi_env env, napi_callback_info info)
