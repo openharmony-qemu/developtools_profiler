@@ -557,6 +557,19 @@ void HeapSnapshot::BuildExtNamesRange(uint32_t begin, uint32_t end) const
     }
 }
 
+namespace {
+// Join 所有 joinable 的工作线程（线程创建失败降级时，部分 workers 可能未创建）。
+// joinable 线程析构会 std::terminate，必须先 join。
+void JoinWorkers(std::vector<std::thread>& workers)
+{
+    for (auto& w : workers) {
+        if (w.joinable()) {
+            w.join();
+        }
+    }
+}
+} // namespace
+
 // 获取节点的扩展名称
 const std::string& HeapSnapshot::GetExtendedNodeName(uint32_t nodeIndex) const
 {
@@ -564,53 +577,49 @@ const std::string& HeapSnapshot::GetExtendedNodeName(uint32_t nodeIndex) const
         static const std::string empty;
         return empty;
     }
-
     // 一次性并行预构建全量扩展名，之后并行阶段无锁只读。
-    std::call_once(*extNamesOnce_, [this]() {
-        const auto t0 = std::chrono::steady_clock::now();
-        log::Logd("[ref_chain] build ext_names start node_count=", nodeCount);
-
-        extNames_.resize(static_cast<size_t>(nodeCount));
-        const int threadCount = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
-        const int n = nodeCount;
-        std::vector<std::thread> workers;
-        bool parallelOk = false;
-        try {
-            workers.reserve(threadCount);
-            for (int t = 0; t < threadCount; ++t) {
-                const int b = static_cast<int>((static_cast<long long>(n) * t) / threadCount);
-                const int e = static_cast<int>((static_cast<long long>(n) * (t + 1)) / threadCount);
-                workers.emplace_back([this, b, e]() {
-                    BuildExtNamesRange(static_cast<uint32_t>(b), static_cast<uint32_t>(e));
-                });
-            }
-            for (auto& w : workers) {
-                w.join();
-            }
-            parallelOk = true;
-        } catch (const std::exception& e) {
-            // 线程创建失败（如 Docker seccomp 拦截 clone3 返回 EPERM）：
-            // 先 join 所有已创建的线程（joinable 线程析构会 std::terminate），
-            // 再退回单线程处理全部节点。
-            for (auto& w : workers) {
-                if (w.joinable()) {
-                    w.join();
-                }
-            }
-            log::Logw("Warning: parallel ext_names build failed (", e.what(),
-                      "), falling back to single-threaded mode.");
-        }
-
-        if (!parallelOk) {
-            BuildExtNamesRange(0, static_cast<uint32_t>(n));
-        }
-
-        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - t0)
-            .count();
-        log::Logd("[ref_chain] build ext_names done (", ms, "ms)");
-    });
+    std::call_once(*extNamesOnce_, [this] { BuildExtNamesOnce(); });
     return extNames_[nodeIndex];
+}
+
+// 一次性预构建全量扩展名表（call_once 保护）。
+void HeapSnapshot::BuildExtNamesOnce() const
+{
+    const auto t0 = std::chrono::steady_clock::now();
+    log::Logd("[ref_chain] build ext_names start node_count=", nodeCount);
+    extNames_.resize(static_cast<size_t>(nodeCount));
+    const int threadCount = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+    const bool parallelOk = TryBuildExtNamesParallel(threadCount, nodeCount);
+    if (!parallelOk) {
+        BuildExtNamesRange(0, static_cast<uint32_t>(nodeCount));
+    }
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - t0).count();
+    log::Logd("[ref_chain] build ext_names done (", ms, "ms)");
+}
+
+// 尝试多线程并行构建 ext_names。线程创建失败（如 Docker seccomp 拦截 clone3 返回 EPERM）
+// 时返回 false，由调用方降级为单线程。
+bool HeapSnapshot::TryBuildExtNamesParallel(int threadCount, int n) const
+{
+    std::vector<std::thread> workers;
+    try {
+        workers.reserve(threadCount);
+        for (int t = 0; t < threadCount; ++t) {
+            const int b = static_cast<int>((static_cast<long long>(n) * t) / threadCount);
+            const int e = static_cast<int>((static_cast<long long>(n) * (t + 1)) / threadCount);
+            workers.emplace_back([this, b, e]() {
+                BuildExtNamesRange(static_cast<uint32_t>(b), static_cast<uint32_t>(e));
+            });
+        }
+        JoinWorkers(workers);
+        return true;
+    } catch (const std::exception& e) {
+        JoinWorkers(workers);
+        log::Logw("Warning: parallel ext_names build failed (", e.what(),
+                  "), falling back to single-threaded mode.");
+        return false;
+    }
 }
 
 // ============================================================================

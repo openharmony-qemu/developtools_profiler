@@ -327,6 +327,8 @@ private:
     std::string ComputeExtendedName(uint32_t nodeIndex) const;
 
     void BuildExtNamesRange(uint32_t begin, uint32_t end) const;
+    void BuildExtNamesOnce() const;
+    bool TryBuildExtNamesParallel(int threadCount, int n) const;
     void BuildChainHashTable() const;
 
     // 一次性预构建的扩展名表（按 node_index 索引）。并行阶段只读、无锁。
