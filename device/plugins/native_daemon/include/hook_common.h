@@ -378,6 +378,7 @@ struct alignas(8) ClientConfig { // 8 is 8 bit
         discardDestroyedTraces = false;
         mmapSpecificAddrOnly = false;
         anonMmapOnly = false;
+        fullAnalysisEnable = false;
     }
 
     std::string ToString()
@@ -398,6 +399,7 @@ struct alignas(8) ClientConfig { // 8 is 8 bit
             << ", discardDestroyedTraces: " << discardDestroyedTraces
             << ", mmapSpecificAddrOnly: " << mmapSpecificAddrOnly
             << ", anonMmapOnly: " << anonMmapOnly
+            << ", fullAnalysisEnable: " << fullAnalysisEnable
             << ", jsStackReport: "
             << arktsConfig.jsStackReport << ", maxJsStackDepth: "
             << std::to_string(arktsConfig.maxJsStackDepth) << ", filterNapiName: ";
@@ -471,6 +473,7 @@ struct alignas(8) ClientConfig { // 8 is 8 bit
     bool discardDestroyedTraces = false;
     bool mmapSpecificAddrOnly = false;
     bool anonMmapOnly = false;
+    bool fullAnalysisEnable = false;
 };
 
 struct alignas(8) ClientConfigIpc { // 8 is 8 bit
@@ -521,6 +524,7 @@ struct alignas(8) ClientConfigIpc { // 8 is 8 bit
     bool discardDestroyedTraces = false;
     bool mmapSpecificAddrOnly = false;
     bool anonMmapOnly = false;
+    bool fullAnalysisEnable = false;
 };
 
 inline bool CopyClientConfigString(char* dest, size_t destSize, const std::string& src)
@@ -587,6 +591,7 @@ inline void CopyClientConfigExtToIpc(const ClientConfig& config, ClientConfigIpc
     ipc.discardDestroyedTraces = config.discardDestroyedTraces;
     ipc.mmapSpecificAddrOnly = config.mmapSpecificAddrOnly;
     ipc.anonMmapOnly = config.anonMmapOnly;
+    ipc.fullAnalysisEnable = config.fullAnalysisEnable;
 }
 
 inline void CopyClientConfigTailToIpc(const ClientConfig& config, ClientConfigIpc& ipc)
@@ -675,6 +680,7 @@ inline void CopyClientConfigExtFromIpc(const ClientConfigIpc& ipc, ClientConfig&
     config.discardDestroyedTraces = ipc.discardDestroyedTraces;
     config.mmapSpecificAddrOnly = ipc.mmapSpecificAddrOnly;
     config.anonMmapOnly = ipc.anonMmapOnly;
+    config.fullAnalysisEnable = ipc.fullAnalysisEnable;
 }
 
 inline void CopyClientConfigTailFromIpc(const ClientConfigIpc& ipc, ClientConfig& config)

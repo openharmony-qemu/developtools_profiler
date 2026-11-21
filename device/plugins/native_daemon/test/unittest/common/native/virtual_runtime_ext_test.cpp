@@ -1300,6 +1300,27 @@ HWTEST_F(VirtualRuntimeExtTest, SymbolizeFrameRejectsMissingArktsMap, TestSize.L
     EXPECT_FALSE(callFrame.isJsFrame_);
 }
 
+/*
+ * @tc.name: SymbolizeFrameLeavesIsJsFrameFalseOnInvalidSymbol
+ * @tc.desc: verify SymbolizeFrame does not set isJsFrame_ when symbol resolution fails,
+ * preventing dirty frames that produce 0xFFFFFE-prefixed unknown PCs.
+ * @tc.type: FUNC
+ */
+HWTEST_F(VirtualRuntimeExtTest, SymbolizeFrameLeavesIsJsFrameFalseOnInvalidSymbol, TestSize.Level0)
+{
+    constexpr uint64_t mapBegin = 0x7000;
+    constexpr uint64_t ip = mapBegin + 0x10;
+    constexpr uint32_t filePathId = 55;
+    auto map = std::make_shared<DfxMap>(mapBegin, mapBegin + 0x1000, 0, PROT_EXEC, "entry/invalid.abc");
+    runtime_->arktsMapTree_[map->begin] = {map, filePathId};
+    runtime_->UpdateThread(1, 2, "test_thread");
+
+    CallFrame callFrame(ip);
+    EXPECT_FALSE(runtime_->SymbolizeFrame(callFrame, 1, 2));
+    EXPECT_FALSE(callFrame.isJsFrame_);
+    EXPECT_EQ(callFrame.callFrameId_, 0u);
+}
+
 HWTEST_F(VirtualRuntimeExtTest, GetSymbolNameHonorsOffsetForJsLookupMiss, TestSize.Level0)
 {
     std::vector<CallFrame> callFrames = {CallFrame(0x6100), CallFrame(0x6200)};

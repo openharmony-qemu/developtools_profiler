@@ -1108,6 +1108,9 @@ bool StackPreprocess::ResolveDmaSize(HookRecordPtr& hookRecord)
         return true;
     }
     auto rawData = hookRecord->GetRawStack();
+    if (rawData->stackContext->mallocSize != 0) {
+        return true;
+    }
     uint32_t pid = rawData->stackContext->pid;
     uint32_t fd = GetDmaFd(reinterpret_cast<uint64_t>(rawData->stackContext->addr));
     size_t resolvedSize = 0;
