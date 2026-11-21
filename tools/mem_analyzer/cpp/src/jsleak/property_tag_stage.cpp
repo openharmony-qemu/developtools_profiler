@@ -92,29 +92,116 @@ bool IsMarkerReleased(const HeapSnapshot& heap, uint32_t markerIndex)
     return released;
 }
 
-// NAPI 裸对象（如 JsWindow）无类名可循：按属性边目标函数名前缀归类。
-// name 取去掉尾部 '.' 的前缀（如 JsWindow），displayType 缺省回退 name。
+// 属性边名提取：element 边的 nameOrIndex 是数字索引而非字符串下标，须排除
+static bool TryGetPropertyName(const HeapSnapshot& heap, const HeapSnapshot::EdgeInfo& edge, std::string& name)
+{
+    if (edge.nameOrIndex >= static_cast<uint32_t>(heap.strings.size())) {
+        return false;
+    }
+    if (heap.edgeElementType >= 0 && edge.type == static_cast<uint32_t>(heap.edgeElementType)) {
+        return false;
+    }
+    name = heap.strings[edge.nameOrIndex];
+    return true;
+}
+
+// 取属性边目标的函数名：直导 .heapsnapshot 里函数节点名即 "JsWindow.xxx"；
+// rawheap 转换快照里函数节点统一按类型命名为 "JSFunction"（转换器无按名重命名），
+// 若其 "name" 属性边存在则下探读取（部分转换器版本会保留）。
+static std::string ResolveFuncPropTargetName(const HeapSnapshot& heap, uint32_t target)
+{
+    const std::string nodeName = heap.GetNodeName(target);
+    if (nodeName != "JSFunction") {
+        return nodeName;
+    }
+    std::string resolved;
+    heap.ForEachEdge(target, [&resolved, &heap](const HeapSnapshot::EdgeInfo& edge, size_t) {
+        if (!resolved.empty()) {
+            return;
+        }
+        std::string edgeName;
+        if (!TryGetPropertyName(heap, edge, edgeName) || edgeName != "name") {
+            return;
+        }
+        const std::string& nameValue = heap.GetNodeName(edge.toNode);
+        if (!nameValue.empty() && nameValue != "JSFunction") {
+            resolved = nameValue;
+        }
+    });
+    return resolved.empty() ? nodeName : resolved;
+}
+
+// 按命中条目填充归类结果：name 取去掉尾部 '.' 的前缀，displayType 缺省回退 name
+static void FillFuncPropResult(BaseClassInfo& result, const FuncPropMatch& m)
+{
+    result.name = m.prefix;
+    if (result.name.back() == '.') {
+        result.name.pop_back();  // 去掉前缀尾部的 '.'
+    }
+    result.displayType = m.displayType.empty() ? result.name : m.displayType;
+}
+
+// propNames 策略：对象自身属性边名集合全命中某条目时归类（rawheap 转换快照路径）
+static void MatchByPropNames(const std::unordered_set<std::string>& edgeNames,
+    const std::vector<FuncPropMatch>& matches, BaseClassInfo& result)
+{
+    for (const auto& m : matches) {
+        if (m.propNames.empty()) {
+            continue;
+        }
+        bool allPresent = true;
+        for (const auto& propName : m.propNames) {
+            if (edgeNames.find(propName) == edgeNames.end()) {
+                allPresent = false;
+                break;
+            }
+        }
+        if (allPresent) {
+            FillFuncPropResult(result, m);
+            break;
+        }
+    }
+}
+
+// NAPI 裸对象（如 JsWindow）无类名可循：按属性边归类。
+// 第一步 prefix：边目标函数名（含 name 边下探）前缀匹配，直导 .heapsnapshot 命中于此；
+// 第二步 propNames：对象自身属性边名集合全命中，rawheap 转换快照命中于此
+// （其函数名前缀与 name 边均不存在，属性键名是仅存的稳定信号）。
 static BaseClassInfo MatchByFuncProp(const HeapSnapshot& heap, uint32_t uNi,
     const std::vector<FuncPropMatch>& matches)
 {
     BaseClassInfo result;
-    heap.ForEachEdge(uNi, [&result, &heap, &matches](const HeapSnapshot::EdgeInfo& edge, size_t) {
+    bool needEdgeNames = false;
+    for (const auto& m : matches) {
+        if (!m.propNames.empty()) {
+            needEdgeNames = true;
+            break;
+        }
+    }
+    std::unordered_set<std::string> edgeNames;
+    heap.ForEachEdge(uNi, [&result, &heap, &matches, needEdgeNames, &edgeNames](
+        const HeapSnapshot::EdgeInfo& edge, size_t) {
         if (!result.name.empty()) {
             return;
         }
-        const std::string targetName = heap.GetNodeName(edge.toNode);
+        const std::string targetName = ResolveFuncPropTargetName(heap, edge.toNode);
         for (const auto& m : matches) {
-            if (targetName.compare(0, m.prefix.size(), m.prefix) != 0) {
+            if (m.prefix.empty() || targetName.compare(0, m.prefix.size(), m.prefix) != 0) {
                 continue;
             }
-            result.name = m.prefix;
-            if (result.name.back() == '.') {
-                result.name.pop_back();  // 去掉前缀尾部的 '.'
-            }
-            result.displayType = m.displayType.empty() ? result.name : m.displayType;
+            FillFuncPropResult(result, m);
             break;
         }
+        if (needEdgeNames && result.name.empty()) {
+            std::string edgeName;
+            if (TryGetPropertyName(heap, edge, edgeName)) {
+                edgeNames.insert(edgeName);
+            }
+        }
     });
+    if (result.name.empty() && needEdgeNames) {
+        MatchByPropNames(edgeNames, matches, result);
+    }
     return result;
 }
 } // namespace
@@ -388,8 +475,9 @@ static std::vector<BaseClassInfo> ParseBaseClassList(const json& item)
 }
 
 /**
- * 解析单个标签的 funcPropMatches 数组（可缺省）：属性边函数名前缀回退分类。
- * prefix 为空或非字符串的条目跳过。
+ * 解析单个标签的 funcPropMatches 数组（可缺省）：属性边函数名/属性名回退分类。
+ * prefix 为空或非字符串的条目跳过（propNames 命中后桶名也取自 prefix，故必填）；
+ * propNames 可缺省：属性边名集合，rawheap 转换快照路径使用。
  */
 static std::vector<FuncPropMatch> ParseFuncPropMatches(const json& item)
 {
@@ -408,6 +496,16 @@ static std::vector<FuncPropMatch> ParseFuncPropMatches(const json& item)
         }
         if (m.contains("displayType") && m["displayType"].is_string()) {
             match.displayType = m["displayType"].get<std::string>();
+        }
+        if (m.contains("propNames") && m["propNames"].is_array()) {
+            for (const auto& propName : m["propNames"]) {
+                if (propName.is_string()) {
+                    std::string name = propName.get<std::string>();
+                    if (!name.empty()) {
+                        match.propNames.push_back(std::move(name));
+                    }
+                }
+            }
         }
         matches.push_back(std::move(match));
     }
@@ -480,8 +578,10 @@ static void ApplyBuiltInDefaults(std::unordered_map<std::string, std::vector<Bas
         {LEAK_MARKER_TAG, "isReleased"},
     };
     static const std::unordered_map<std::string, std::vector<FuncPropMatch>> TAG_FUNC_MATCHES = {
-        // JsWindow 是 napi_create_object 裸对象：无类名可循，靠绑定的 JsWindow.* 函数属性名归类
-        {"isDestroyed", {{"JsWindow.", "Window"}}},
+        // JsWindow 是 napi_create_object 裸对象：无类名可循。
+        // prefix 命中直导快照（函数节点名带 JsWindow. 前缀）；propNames 命中 rawheap
+        // 转换快照（函数名不内部化、不在转换产物中，靠 destroyWindow/showWindow 属性键名识别）
+        {"isDestroyed", {{"JsWindow.", "Window", {"destroyWindow", "showWindow"}}}},
     };
     constexpr const char* DEFAULT_DISPLAY_TYPE = "Others";
 

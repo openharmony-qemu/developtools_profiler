@@ -32,12 +32,16 @@ struct BaseClassInfo {
 };
 
 /**
- * 属性边函数名匹配：目标节点名以 prefix 开头时按该条目归类。
- * 用于 NAPI 裸对象（如 JsWindow，napi_create_object 创建、无类名可循）的回退分类。
+ * 属性边函数名匹配：用于 NAPI 裸对象（如 JsWindow，napi_create_object 创建、无类名可循）的回退分类。
+ * 两种命中方式（先 prefix 后 propNames，任一命中即归类）：
+ * - prefix：属性边目标函数名（含 "name" 属性边下探）以 prefix 开头，适用于直导 .heapsnapshot；
+ * - propNames：对象自身属性边名集合全命中，适用于 rawheap 转换快照（其字符串表只含
+ *   内部化字符串，NAPI 函数名字符串不内部化、不出现在转换产物中，只能靠属性键名识别）。
  */
 struct FuncPropMatch {
     std::string prefix;
     std::string displayType;
+    std::vector<std::string> propNames;
 };
 
 /**

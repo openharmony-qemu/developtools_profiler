@@ -25,7 +25,7 @@
           { "name": "Window", "displayType": "Window" }
         ],
         "funcPropMatches": [
-          { "prefix": "JsWindow.", "displayType": "Window" }
+          { "prefix": "JsWindow.", "displayType": "Window", "propNames": ["destroyWindow", "showWindow"] }
         ]
       },
       {
