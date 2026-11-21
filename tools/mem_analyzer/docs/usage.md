@@ -447,7 +447,7 @@ mem-analyzer tshandle [选项] <文件...>
 
 - `*.htrace` — 内存分配栈数据（必需，否则报错退出）
 - `*.rawheap` — 原始堆快照（可选，缺失时跳过 ArkTS 类分析）
-- `*.binpb/*.txt` — 地址映射文件（可选，缺失时跳过 ArkTS 类分析）
+- `*.binpb/*.txt` — 地址映射文件（可选，缺失时跳过 ArkTS 类分析；`.txt` 需 `js_map` 文件名前缀）
 
 **使用示例**：
 

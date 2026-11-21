@@ -15,6 +15,7 @@
 #include "tshandle/map_parser.h"
 #include "utils/file_utils.h"
 #include "utils/logger.h"
+#include "utils/string_utils.h"
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -32,7 +33,6 @@ constexpr int VARINT_MAX_SHIFT = 64;
 constexpr int PROTO_FIELD_NUM_SHIFT = 3;
 constexpr int PROTO_WIRE_TYPE_LEN_DELIMITED = 2;
 constexpr int PROTO_ADDR_FILE_MIN_SIZE = 3;
-constexpr int HEX_PREFIX_LEN = 2;
 constexpr int PROTO_WIRE_TYPE_FIXED32 = 5;
 constexpr int PROTO_FIXED32_BYTES = 4;
 constexpr int PROTO_FIELD_NODE_ID = 2;
@@ -141,9 +141,7 @@ static ProtoEntryFields ParseEntryFields(const uint8_t* data, size_t entryEnd, s
 static void RecordAddrNodeMapping(ParseAddrResult& result,
     uint64_t handleAddress, uint64_t nodeId)
 {
-    std::ostringstream oss;
-    oss << std::hex << handleAddress;
-    std::string key = oss.str();
+    std::string key = ToHexLower(handleAddress);
     uint32_t nid = static_cast<uint32_t>(nodeId);
     auto existing = result.addrToNodeId.find(key);
     if (existing != result.addrToNodeId.end()) {
@@ -161,6 +159,10 @@ static void RecordAddrNodeMapping(ParseAddrResult& result,
 static ParseAddrResult ParseProtobufAddrToNodeId(const uint8_t* data, size_t size)
 {
     ParseAddrResult result;
+    // 单条 protobuf entry 约 13 字节（tag+len+8 字节地址+nodeId varint）；
+    // 按文件大小预 reserve，避免大批量条目插入时多次 rehash。
+    constexpr size_t protoEstimatedEntryBytes = 13;
+    result.addrToNodeId.reserve(size / protoEstimatedEntryBytes + 1);
     size_t offset = 0;
 
     while (offset < size) {
@@ -199,46 +201,6 @@ static ParseAddrResult ParseProtobufAddrToNodeId(const uint8_t* data, size_t siz
 }
 
 // ============================================================================
-//  normalize_addr
-// ============================================================================
-
-static std::string NormalizeAddr(const std::string& raw)
-{
-    std::string trimmed = raw;
-    size_t start = trimmed.find_first_not_of(" \t\r\n");
-    if (start == std::string::npos) {
-        return "";
-    }
-    trimmed = trimmed.substr(start);
-    size_t end = trimmed.find_last_not_of(" \t\r\n");
-    if (end != std::string::npos) {
-        trimmed = trimmed.substr(0, end + 1);
-    }
-
-    if (trimmed.size() >= HEX_PREFIX_LEN && trimmed[0] == '0' && (trimmed[1] == 'x' || trimmed[1] == 'X')) {
-        trimmed = trimmed.substr(HEX_PREFIX_LEN);
-    }
-
-    if (trimmed.empty()) {
-        return "";
-    }
-    for (char c : trimmed) {
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
-            return "";
-        }
-    }
-
-    try {
-        unsigned long long val = std::stoull(trimmed, nullptr, 16);
-        std::ostringstream oss;
-        oss << std::hex << val;
-        return oss.str();
-    } catch (...) {
-        return "";
-    }
-}
-
-// ============================================================================
 //  parse_addr_to_node_id
 // ============================================================================
 
@@ -265,6 +227,10 @@ static std::string TrimLineForParsing(const std::string& line)
 ParseAddrResult ParseAddrToNodeId(const std::string& content)
 {
     ParseAddrResult result;
+    // 文本行约 12 字节（"0x1a2b3c 45678\n"）；按内容长度预 reserve，
+    // 避免大批量条目插入时多次 rehash。
+    constexpr size_t textEstimatedLineBytes = 12;
+    result.addrToNodeId.reserve(content.size() / textEstimatedLineBytes + 1);
     std::istringstream stream(content);
     std::string line;
 
