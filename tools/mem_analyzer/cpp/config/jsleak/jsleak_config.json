@@ -23,7 +23,16 @@
         "baseClasses": [
           { "name": "ability.js#Ability", "displayType": "Ability" },
           { "name": "Window", "displayType": "Window" }
+        ],
+        "funcPropMatches": [
+          { "prefix": "JsWindow.", "displayType": "Window", "propNames": ["destroyWindow", "showWindow"] }
         ]
+      },
+      {
+        "propertyName": "__ohosDfxJsLeakMarker",
+        "baseClasses": [],
+        "defaultDisplayType": "jsleakwatcher",
+        "displayPropertyName": "isReleased"
       }
     ],
     "defaultDisplayType": "Others"

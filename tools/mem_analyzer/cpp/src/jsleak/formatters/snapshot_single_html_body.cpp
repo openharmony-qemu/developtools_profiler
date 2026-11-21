@@ -230,8 +230,17 @@ std::string BuildPropertyTagTableRow(const std::string& objName,
     row += "<tr>";
     row += "<td><a onclick=\"markSelectedRow(this); showDetail('" + NormPrefix(prefix) + "', " +
            std::to_string(idx) + "); return false;\" class=\"detail-link\">详情</a></td>";
-    // 「总览图」列以对象名称作为总览图里的搜索词
-    row += BuildOverviewCell(chartSubTabId, objName);
+    // 「总览图」列搜索词：优先用首条引用链的真实末帧名（与总览图树帧名一致；
+    // 匿名对象的归类桶名在树里搜不到）
+    std::string keyword = objName;
+    if (objData.contains("referenceChains") && objData["referenceChains"].is_array() &&
+        !objData["referenceChains"].empty() && objData["referenceChains"][0].contains("chain")) {
+        std::string leaf = LastChainFrameName(objData["referenceChains"][0]["chain"]);
+        if (!leaf.empty()) {
+            keyword = leaf;
+        }
+    }
+    row += BuildOverviewCell(chartSubTabId, keyword);
     row += "<td class=\"top-size-val\">" + FormatBytes(retainedSize) + "</td>";
     row += "<td class=\"top-size-val\">" + std::to_string(nodeCount) + "</td>";
     row += "<td class=\"top-size-val\">" + EscapeHtml(hashValue) + "</td>";
@@ -475,7 +484,10 @@ std::string BuildPropertyTagTabHtmlImpl(const json& propertyTagObjects, const st
     // 表头行替换为带 ? 图标的版本 ==========
     detailList += "<tr><th>详情</th><th>总览图</th><th>总大小</th><th>节点数</th>"
                   "<th>hash值<span class=\"help-icon\" data-tooltip=\"JSLeakWatcher工具检测泄漏生成的泄漏对象hash值\">?</span></th>"
-                  "<th>属性名称<span class=\"help-icon\" data-tooltip=\"ArkUI组件生命周期结束后，其对象上特定名称的属性会被置为TRUE，用来标记此状态。属性名和组件类型的对应关系为：\nisDeleting_对应Component类组件；_isDisposed对应NodeContainer和XComponent类组件；isDestroyed对应Ability和Window类组件。\">?</span></th>"
+                  "<th>属性名称<span class=\"help-icon\" data-tooltip=\"ArkUI组件生命周期结束后，其对象上特定名称的属性会被置为TRUE，用来标记此状态。"
+                  "属性名和组件类型的对应关系为：\nisDeleting_对应Component类组件；"
+                  "_isDisposed对应NodeContainer和XComponent类组件；isDestroyed对应Ability和Window类组件；"
+                  "isReleased对应markLifecycleEnded标记的自定义对象（类型jsleakwatcher）。\">?</span></th>"
                   "<th>类型<span class=\"help-icon\" data-tooltip=\"检测到的有属性标签的组件或者对象类型。\n如果值为Others，说明该对象非泄漏标签方案命中的组件或者对象，可能是开发者自行添加的属性。\">?</span></th>"
                   "<th>对象名称</th></tr>";
     detailList += rows.tableRows;
