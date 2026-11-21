@@ -475,6 +475,26 @@ static std::vector<BaseClassInfo> ParseBaseClassList(const json& item)
 }
 
 /**
+ * 解析 funcPropMatches 条目的 propNames 数组（可缺省）：收集非空字符串属性名，
+ * 供 rawheap 转换快照路径的属性边名全命中匹配使用。
+ */
+static void ParsePropNames(const json& m, std::vector<std::string>& propNames)
+{
+    if (!m.contains("propNames") || !m["propNames"].is_array()) {
+        return;
+    }
+    for (const auto& propName : m["propNames"]) {
+        if (!propName.is_string()) {
+            continue;
+        }
+        std::string name = propName.get<std::string>();
+        if (!name.empty()) {
+            propNames.push_back(std::move(name));
+        }
+    }
+}
+
+/**
  * 解析单个标签的 funcPropMatches 数组（可缺省）：属性边函数名/属性名回退分类。
  * prefix 为空或非字符串的条目跳过（propNames 命中后桶名也取自 prefix，故必填）；
  * propNames 可缺省：属性边名集合，rawheap 转换快照路径使用。
@@ -497,16 +517,7 @@ static std::vector<FuncPropMatch> ParseFuncPropMatches(const json& item)
         if (m.contains("displayType") && m["displayType"].is_string()) {
             match.displayType = m["displayType"].get<std::string>();
         }
-        if (m.contains("propNames") && m["propNames"].is_array()) {
-            for (const auto& propName : m["propNames"]) {
-                if (propName.is_string()) {
-                    std::string name = propName.get<std::string>();
-                    if (!name.empty()) {
-                        match.propNames.push_back(std::move(name));
-                    }
-                }
-            }
-        }
+        ParsePropNames(m, match.propNames);
         matches.push_back(std::move(match));
     }
     return matches;
