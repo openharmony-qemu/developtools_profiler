@@ -602,6 +602,9 @@ void HeapSnapshot::BuildExtNamesOnce() const
 // 时返回 false，由调用方降级为单线程。
 bool HeapSnapshot::TryBuildExtNamesParallel(int threadCount, int n) const
 {
+    if (threadCount <= 0) {
+        return false;
+    }
     std::vector<std::thread> workers;
     try {
         workers.reserve(threadCount);
