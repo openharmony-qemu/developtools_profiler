@@ -529,7 +529,8 @@ void PropertyTagStage::LoadPropertyTagConfig()
         if (root && root->contains("tags") && (*root)["tags"].is_array()) {
             // 解析进临时表，成功后整体替换：配置可删除/覆盖任意内置条目（config-wins），
             // 内置默认仅在配置缺失、解析失败或 tags 全无效时兜底
-            std::unordered_map<std::string, std::string> tagDefaultDisplay, tagDisplayProperty;
+            std::unordered_map<std::string, std::string> tagDefaultDisplay;
+            std::unordered_map<std::string, std::string> tagDisplayProperty;
             std::unordered_map<std::string, std::vector<FuncPropMatch>> tagFuncMatches;
             auto parsed = ParsePropertyTagEntries(*root, tagDefaultDisplay, tagDisplayProperty, tagFuncMatches);
             if (parsed.empty()) {
