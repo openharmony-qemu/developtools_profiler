@@ -36,7 +36,6 @@ public:
     int Stop();
 
     int SetWriter(WriterStruct* writer);
-    void Run(void);
 
 private:
     std::string GetPidCmd();
@@ -57,6 +56,8 @@ private:
     bool FindFirstSpace(char** p);
     std::string GetCmdArgs(const HilogConfig& protoConfig);
     bool FindTagString(char*& pTmp, char*& end, int& npos);
+    void Run(void);
+
     void StartLoopFetchData(std::unique_ptr<uint8_t[]>& buffer, std::unique_ptr<HilogInfo>& dataProto,
                             std::unique_ptr<OHOS::Developtools::Profiler::ProtoEncoder::HilogInfo>& hilogInfo,
                             std::string startTime);

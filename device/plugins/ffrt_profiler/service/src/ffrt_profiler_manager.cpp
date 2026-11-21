@@ -16,6 +16,7 @@
 #include "ffrt_profiler_manager.h"
 
 #include <sys/types.h>
+#include <cstdint>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -143,6 +144,13 @@ bool FfrtProfilerManager::CheckConfig()
     }
     if (config_.clock_id() == FfrtProfilerConfig::UNKNOW) {
         PROFILER_LOG_ERROR(LOG_CORE, "FfrtProfilerManager clock_id is unknown");
+        return false;
+    }
+    // SetConfig passes the product as int32_t: reject when the multiplication
+    // would overflow that range. smb_pages == 0 (proto3 default) is allowed;
+    // downstream CreateMemoryBlockLocal has its own MIN_SHARE_MEMORY_SIZE check.
+    if (static_cast<uint64_t>(config_.smb_pages()) * PAGE_BYTES > INT32_MAX) {
+        PROFILER_LOG_ERROR(LOG_CORE, "FfrtProfilerManager smb_pages invalid: %u", config_.smb_pages());
         return false;
     }
     return true;

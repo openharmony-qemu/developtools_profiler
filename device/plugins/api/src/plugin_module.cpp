@@ -16,6 +16,7 @@
 #include "plugin_module.h"
 
 #include <chrono>
+#include <cstring>
 #include <dlfcn.h>
 #include <iostream>
 #include <thread>
@@ -89,10 +90,10 @@ bool PluginModule::GetInfo(PluginModuleInfo& info)
             return false;
         }
         info.bufferSizeHint = structPtr->resultBufferSizeHint;
-        info.name.assign(structPtr->name);
+        info.name.assign(structPtr->name, strnlen(structPtr->name, PLUGIN_MODULE_NAME_MAX));
         info.isStandaloneFileData = structPtr->isStandaloneFileData;
-        info.outFileName.assign(structPtr->outFileName);
-        info.pluginVersion.assign(structPtr->version);
+        info.outFileName.assign(structPtr->outFileName, strnlen(structPtr->outFileName, PATH_MAX));
+        info.pluginVersion.assign(structPtr->version, strnlen(structPtr->version, PLUGIN_MODULE_VERSION_MAX));
         return true;
     }
     return false;
@@ -151,7 +152,7 @@ bool PluginModule::GetPluginName(std::string& pluginName)
     if (handle_ != nullptr) {
         PluginModuleStruct* structPtr = structPtr_.load();
         CHECK_NOTNULL(structPtr, false, "structPtr_ is nullptr");
-        pluginName.assign(structPtr->name);
+        pluginName.assign(structPtr->name, strnlen(structPtr->name, PLUGIN_MODULE_NAME_MAX));
         return true;
     }
     return false;
@@ -183,7 +184,7 @@ bool PluginModule::GetOutFileName(std::string& outFileName)
     if (handle_ != nullptr) {
         PluginModuleStruct* structPtr = structPtr_.load();
         CHECK_NOTNULL(structPtr, false, "structPtr_ is nullptr");
-        outFileName.assign(structPtr->outFileName);
+        outFileName.assign(structPtr->outFileName, strnlen(structPtr->outFileName, PATH_MAX));
         return true;
     }
     return false;
@@ -196,7 +197,7 @@ bool PluginModule::GetPluginVersion(std::string& pluginVersion)
         if (structPtr == nullptr) {
             return false;
         }
-        pluginVersion.assign(structPtr->version);
+        pluginVersion.assign(structPtr->version, strnlen(structPtr->version, PLUGIN_MODULE_VERSION_MAX));
         return true;
     }
     return false;
@@ -213,7 +214,7 @@ std::string PluginModule::GetPluginName()
         if (handle_ != nullptr) {
             PluginModuleStruct* structPtr = structPtr_.load();
             CHECK_NOTNULL(structPtr, "", "structPtr_ is nullptr");
-            pluginName_.assign(structPtr->name);
+            pluginName_.assign(structPtr->name, strnlen(structPtr->name, PLUGIN_MODULE_NAME_MAX));
         }
     }
     return pluginName_;
@@ -262,8 +263,11 @@ bool PluginModule::StartSession(const uint8_t* buffer, uint32_t size)
     PluginModuleStruct* structPtr = structPtr_.load();
     if (structPtr != nullptr && structPtr->callbacks != nullptr) {
         if (structPtr->callbacks->onPluginSessionStart) {
-            running_ = true;
-            return (structPtr->callbacks->onPluginSessionStart(buffer, size) == 0);
+            if (structPtr->callbacks->onPluginSessionStart(buffer, size) == 0) {
+                running_ = true;
+                return true;
+            }
+            return false;
         }
     }
     return false;

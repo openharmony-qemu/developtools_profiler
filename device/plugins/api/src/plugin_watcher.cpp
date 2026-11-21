@@ -45,15 +45,20 @@ PluginWatcher::PluginWatcher(const PluginManagerPtr& pluginManager)
 
 PluginWatcher::~PluginWatcher()
 {
-    runMonitor_ = false;
-    for (auto it = wdToDir_.begin(); it != wdToDir_.end(); ++it) {
-        inotify_rm_watch(inotifyFd_, it->first);
+    runMonitor_.store(false, std::memory_order_release);
+    if (monitorThread_.joinable()) {
+        monitorThread_.join();
     }
-
+    {
+        std::lock_guard<std::mutex> guard(mtx_);
+        for (auto it = wdToDir_.begin(); it != wdToDir_.end(); ++it) {
+            inotify_rm_watch(inotifyFd_, it->first);
+        }
+    }
     if (inotifyFd_ != -1) {
         fdsan_close_with_tag(inotifyFd_, PROFILER_FD_TAG);
+        inotifyFd_ = -1;
     }
-    monitorThread_.join();
 }
 
 bool PluginWatcher::ScanPlugins(const std::string& pluginDir)
@@ -113,9 +118,15 @@ bool PluginWatcher::MonitorIsSet()
     }
     for (ptr = buffer; ptr < buffer + readLength; ptr += sizeof(struct inotify_event) + event->len) {
         event = reinterpret_cast<const struct inotify_event*>(ptr);
-        std::unique_lock<std::mutex> guard(mtx_, std::adopt_lock);
-        const std::string& pluginDir = wdToDir_[event->wd];
-        guard.unlock();
+        std::string pluginDir;
+        {
+            std::lock_guard<std::mutex> guard(mtx_);
+            auto dirIt = wdToDir_.find(event->wd);
+            if (dirIt == wdToDir_.end()) {
+                continue;
+            }
+            pluginDir = dirIt->second;
+        }
         if (event->mask & IN_ISDIR) {
             continue;
         }
@@ -148,7 +159,7 @@ void PluginWatcher::Monitor()
     struct timeval time;
 
     pthread_setname_np(pthread_self(), "PluginWatcher");
-    while (runMonitor_) {
+    while (runMonitor_.load(std::memory_order_acquire)) {
         fd_set rFds;
         FD_ZERO(&rFds);
         FD_SET(inotifyFd_, &rFds);

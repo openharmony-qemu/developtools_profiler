@@ -74,6 +74,7 @@ int32_t ScheduleTaskManager::ScheduleTask(const std::function<void(void)>& callb
     if (once) {
         if (interval == 0) {
             PROFILER_LOG_ERROR(LOG_CORE, "the interval parameters of a single execution cannot be 0");
+            fdsan_close_with_tag(timerFd, PROFILER_FD_TAG);
             return -1;
         }
         time.it_value.tv_sec = interval / TIME_BASE;
@@ -92,13 +93,18 @@ int32_t ScheduleTaskManager::ScheduleTask(const std::function<void(void)>& callb
     int32_t ret = timerfd_settime(timerFd, 0, &time, NULL);
     if (ret == -1) {
         PROFILER_LOG_ERROR(LOG_CORE, "ScheduleTaskManager timerfd settime failed");
+        fdsan_close_with_tag(timerFd, PROFILER_FD_TAG);
         return -1;
     }
 
     struct epoll_event evt;
     evt.data.fd = timerFd;
     evt.events = EPOLLIN;
-    epoll_ctl(epollFd_, EPOLL_CTL_ADD, timerFd, &evt);
+    if (epoll_ctl(epollFd_, EPOLL_CTL_ADD, timerFd, &evt) == -1) {
+        PROFILER_LOG_ERROR(LOG_CORE, "ScheduleTaskManager epoll_ctl add failed, errno=%d", errno);
+        fdsan_close_with_tag(timerFd, PROFILER_FD_TAG);
+        return -1;
+    }
     std::unique_lock<std::mutex> lock(mtx_);
     tasks_[timerFd] = std::move(func);
     return timerFd;

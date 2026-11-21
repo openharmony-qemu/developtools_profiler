@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 #include <fcntl.h>
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <thread>
 #include <unistd.h>
@@ -20,6 +21,7 @@
 #include "flow_controller.h"
 #include "ftrace_fs_ops.h"
 #include "ftrace_parser.h"
+#include "securec.h"
 
 using FTRACE_NS::FlowController;
 using FTRACE_NS::FtraceFsOps;
@@ -216,5 +218,31 @@ HWTEST_F(FtraceParserTest, TestGetCommDict, TestSize.Level0)
     dict2[3] = "value3";
     EXPECT_EQ(dict.size(), 3);
     EXPECT_EQ(dict[3], "value3");
+}
+
+/*
+ * @tc.name: ParsePageRejectsOversizeCommit
+ * @tc.desc: a corrupted page commit value whose data area would extend past the page
+ *           buffer must be rejected by ParsePage instead of reading out of bounds.
+ * @tc.type: FUNC
+ */
+HWTEST_F(FtraceParserTest, ParsePageRejectsOversizeCommit, TestSize.Level0)
+{
+    if (FtraceFsOps::GetInstance().IsHmKernel()) {
+        return; // page layout differs on HM kernel
+    }
+    FtraceParser parser;
+    ASSERT_TRUE(parser.Init());
+
+    std::vector<uint8_t> buffer(PAGE_SIZE, 0);
+    uint64_t ts = 1;
+    ASSERT_EQ(memcpy_s(buffer.data(), buffer.size(), &ts, sizeof(ts)), EOK);
+    // corrupted commit: data size far beyond the page buffer
+    uint64_t commit = 0x7FFFFFFF;
+    ASSERT_EQ(memcpy_s(buffer.data() + sizeof(ts), buffer.size() - sizeof(ts), &commit, sizeof(commit)), EOK);
+
+    FtraceCpuDetailMsg cpuDetailMsg = {};
+    FtraceEvent* event = nullptr;
+    EXPECT_FALSE(parser.ParsePage(cpuDetailMsg, buffer.data(), buffer.size(), event));
 }
 } // namespace

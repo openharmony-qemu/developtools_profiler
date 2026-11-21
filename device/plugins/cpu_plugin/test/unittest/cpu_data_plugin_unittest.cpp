@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 #include <cinttypes>
+#include <cmath>
 #include <gtest/gtest.h>
 #include <dlfcn.h>
 
@@ -1001,6 +1002,51 @@ HWTEST_F(CpuDataPluginTest, TestSetSystemCpuUsage, TestSize.Level1)
     ASSERT_EQ(cpuUsageInfo1.cores_size(), 1);
     CpuCoreUsageInfo cpuCoreUsageInfo = cpuUsageInfo1.cores()[0];
     EXPECT_EQ(cpuCoreUsageInfo.cpu_core(), 5); // 5: cpu core
+}
+
+/**
+ * @tc.name: SetCpuFrequencyInvalidFreqPath
+ * @tc.desc: with an unreachable freq directory the frequency vectors stay empty;
+ *           per-core frequency filling must be skipped without an out-of-bounds read.
+ * @tc.type: FUNC
+ */
+HWTEST_F(CpuDataPluginTest, SetCpuFrequencyInvalidFreqPath, TestSize.Level1)
+{
+    CpuDataPlugin cpuPlugin;
+    CpuData cpuData;
+    g_path = g_testPath + "/proc/";
+    cpuPlugin.SetPath(g_path);
+    // non-existent freq directory: GetCpuCoreSize fails and the vectors stay empty
+    cpuPlugin.SetFreqPath("/data/local/tmp/not_exist_freq");
+    EXPECT_TRUE(PluginCpuinfoStub(cpuPlugin, cpuData, 1872, false, false)); // full pipeline, no crash
+    EXPECT_EQ(cpuPlugin.Stop(), 0);
+}
+
+/**
+ * @tc.name: SetSystemCpuUsageSameSampleNoDivZero
+ * @tc.desc: two reports over the same static stat files yield bootTimeDiff == 0;
+ *           loads must stay finite instead of becoming nan/inf.
+ * @tc.type: FUNC
+ */
+HWTEST_F(CpuDataPluginTest, SetSystemCpuUsageSameSampleNoDivZero, TestSize.Level1)
+{
+    CpuDataPlugin cpuPlugin;
+    CpuData cpuData;
+    g_path = g_testPath;
+    cpuPlugin.SetFreqPath(g_path);
+    g_path = g_testPath + "/proc/";
+    cpuPlugin.SetPath(g_path); // test path (not /proc/) enables the isTest branch
+    EXPECT_TRUE(PluginCpuinfoStub(cpuPlugin, cpuData, 1872, true, false)); // first sample: diff != 0
+
+    // second report over identical static files: bootTimeDiff == 0 -> skip load computation
+    CpuData cpuData2;
+    std::vector<uint8_t> bufferData(BUF_SIZE);
+    int ret = cpuPlugin.Report(bufferData.data(), bufferData.size());
+    ASSERT_GT(ret, 0);
+    ASSERT_TRUE(cpuData2.ParseFromArray(bufferData.data(), ret));
+    EXPECT_FALSE(std::isnan(cpuData2.user_load())); // before the fix: 0/0 = nan
+    EXPECT_FALSE(std::isinf(cpuData2.user_load()));
+    EXPECT_EQ(cpuPlugin.Stop(), 0);
 }
 
 } // namespace

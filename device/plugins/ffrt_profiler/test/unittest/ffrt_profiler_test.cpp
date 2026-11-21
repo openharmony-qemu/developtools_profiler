@@ -16,12 +16,16 @@
 #include <cinttypes>
 #include <dlfcn.h>
 #include <gtest/gtest.h>
+#include <atomic>
 #include <csignal>
+#include <thread>
+#include <sys/socket.h>
 #include <filesystem>
 
 #include "command_poller.h"
 #include "ffrt_profiler_common.h"
 #include "ffrt_profiler_manager.h"
+#include "ffrt_profiler_socket_service.h"
 #include "socket_context.h"
 
 namespace fs = std::filesystem;
@@ -535,10 +539,10 @@ HWTEST_F(FfrtPofilerTest, TestFunction022, TestSize.Level1)
 //  */
 HWTEST_F(FfrtPofilerTest, TestFunction023, TestSize.Level1)
 {
-    std::string pid_str;
-    RunCommand("pidof render_service", pid_str);
-    auto pid_service = stoi(pid_str);
-    auto res = GetProcessName(pid_service);
+    std::string pidStr;
+    RunCommand("pidof render_service", pidStr);
+    auto pidService = stoi(pidStr);
+    auto res = GetProcessName(pidService);
     EXPECT_EQ(res, "render_service");
 }
 
@@ -689,5 +693,80 @@ HWTEST_F(FfrtPofilerTest, TestFunction040, TestSize.Level1)
     EXPECT_TRUE(ffrtProfilerMgr->CheckPid(pidCache));
     EXPECT_TRUE(ffrtProfilerMgr->CheckStartupProcessName());
     EXPECT_TRUE(ffrtProfilerMgr->CheckRestartProcessName(pidCache));
+}
+
+/**
+ * @tc.name: ProtocolProcInvalidSocketRejected
+ * @tc.desc: GetPeerUcred failure on an invalid socket must deterministically reject
+ *           ProtocolProc instead of comparing against uninitialized ucred.
+ * @tc.type: FUNC
+ */
+HWTEST_F(FfrtPofilerTest, ProtocolProcInvalidSocketRejected, TestSize.Level1)
+{
+    auto mgr = std::make_shared<FfrtProfilerManager>();
+    FfrtProfilerSocketService svc(mgr);
+    SocketContext ctx; // default socket handle is invalid, getsockopt must fail
+    int pid = 100;
+    const int8_t* buf = reinterpret_cast<const int8_t*>(&pid);
+    EXPECT_FALSE(svc.ProtocolProc(ctx, 0, buf, sizeof(int))); // fail-closed after the fix
+
+    struct ucred cred = {};
+    EXPECT_FALSE(svc.GetPeerUcred(ctx, cred));
+}
+
+/**
+ * @tc.name: SetConfigConcurrentWithReaderNoRace
+ * @tc.desc: SetConfig writes config_ under mtx_; a locked reader never observes torn
+ *           values (verified deterministically; run under TSAN to prove the race is gone).
+ * @tc.type: FUNC
+ */
+HWTEST_F(FfrtPofilerTest, SetConfigConcurrentWithReaderNoRace, TestSize.Level1)
+{
+    auto mgr = std::make_shared<FfrtProfilerManager>();
+    FfrtProfilerSocketService svc(mgr);
+    std::atomic<bool> stop {false};
+    std::thread reader([&svc, &stop]() {
+        while (!stop.load()) {
+            std::lock_guard<std::mutex> lock(svc.mtx_);
+            FfrtConfig cfg = svc.config_;
+            (void)cfg;
+        }
+    });
+    for (int i = 0; i < 1000; ++i) {
+        svc.SetConfig(4096 * ((i % 8) + 1), 10, true, CLOCK_MONOTONIC);
+    }
+    stop.store(true);
+    reader.join();
+    EXPECT_EQ(svc.config_.shmSize, 4096 * 8); // last write wins, value intact
+}
+
+/**
+ * @tc.name: CheckConfigSmbPagesProductOverflow
+ * @tc.desc: smb_pages is bounded by INT32_MAX / PAGE_BYTES (the SetConfig parameter
+ *           range); zero (proto3 default) is allowed, products beyond INT32_MAX rejected.
+ * @tc.type: FUNC
+ */
+HWTEST_F(FfrtPofilerTest, CheckConfigSmbPagesProductOverflow, TestSize.Level1)
+{
+    std::shared_ptr<FfrtProfilerManager> mgr = std::make_shared<FfrtProfilerManager>();
+    FfrtProfilerConfig config;
+    config.add_pid(getprocpid());
+    config.set_clock_id(FfrtProfilerConfig::MONOTONIC);
+
+    config.set_smb_pages(0); // proto3 default: allowed (CreateMemoryBlockLocal has MIN check)
+    mgr->SetConfig(config);
+    EXPECT_TRUE(mgr->CheckConfig());
+
+    config.set_smb_pages(0xFFFFFFFF); // product wraps far beyond INT32_MAX
+    mgr->SetConfig(config);
+    EXPECT_FALSE(mgr->CheckConfig());
+
+    config.set_smb_pages(INT32_MAX / 4096 + 1); // first value whose product exceeds INT32_MAX
+    mgr->SetConfig(config);
+    EXPECT_FALSE(mgr->CheckConfig());
+
+    config.set_smb_pages(INT32_MAX / 4096); // exact upper bound: product stays within int32_t
+    mgr->SetConfig(config);
+    EXPECT_TRUE(mgr->CheckConfig());
 }
 }

@@ -154,6 +154,11 @@ private:
             evtSize -= sizeof(uint32_t); // array[0] is length, array[1...array[0]] is event data
         }
 
+        // security: evtSize comes from the event header and may be corrupted; the event
+        // payload must stay inside the page data area.
+        CHECK_TRUE(cur_ <= endOfData_ && static_cast<size_t>(endOfData_ - cur_) >= evtSize, false,
+                   "event size %u exceeds page data area!", evtSize);
+
         uint8_t* evStart = cur_;
         uint8_t* evEnd = cur_ + evtSize;
         uint16_t evId = 0;

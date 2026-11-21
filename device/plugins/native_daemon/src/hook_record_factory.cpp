@@ -435,10 +435,10 @@ std::shared_ptr<HookRecord> HookRecordFactory::GetHookRecord(const int8_t shared
         }
     } else {
         size_t rawRealSize = sizeof(BaseStackRawData) + MAX_REG_SIZE * sizeof(char);
-        if (size > rawRealSize) {
+        if (size >= rawRealSize) {
             rawStack->stackSize = size - rawRealSize;
         } else {
-            PROFILER_LOG_DEBUG(LOG_CORE, "GetHookRecord dwarf record size %u is not larger than rawRealSize %zu",
+            PROFILER_LOG_DEBUG(LOG_CORE, "GetHookRecord dwarf record size %u is less than rawRealSize %zu",
                                size, rawRealSize);
             rawStack->stackSize = 0;
         }

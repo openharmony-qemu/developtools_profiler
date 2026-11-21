@@ -34,6 +34,7 @@ const char* CPU_PATH = "/proc/stat";
 const char* DISKSTATS_PATH = "/proc/diskstats";
 #endif // #if __DEBUG__
 const int DEC_BASE = 10;
+const int NUM_SYSTIME_FIELDS = 2; // seconds and centiseconds in /proc/uptime
 } // namespace
 
 IoStats::IoStats(DiskioConfig::IoReportType type) : type_(type)
@@ -56,7 +57,7 @@ uint64_t IoStats::GetSystime()
 
         uint64_t nsec = 0;
         uint64_t ncent = 0;
-        if (ParseLineFields(line) > 0) {
+        if (ParseLineFields(line) >= NUM_SYSTIME_FIELDS) {
             nsec = fields_[0];
             ncent = fields_[1];
             systime = nsec * NUM_ONEHUNDRED + ncent;
@@ -107,7 +108,8 @@ bool IoStats::GetCpuStats(std::string& line)
     auto cpuData = std::make_shared<ProcStats>();
     CHECK_NOTNULL(cpuData, false, "create ProcStats FAILED!");
 
-    if (ParseLineFields(line, name) > 0) {
+    constexpr int NUM_CPU_FIELDS = 10;
+    if (ParseLineFields(line, name) >= NUM_CPU_FIELDS) {
         int index = 0;
         cpuData->name_ = name;
         cpuData->user_ = fields_[index];
@@ -209,7 +211,8 @@ bool IoStats::GetIoStats(std::string& line)
     auto ioInfo = std::make_shared<DiskStats>();
     CHECK_NOTNULL(ioInfo, false, "create DiskStats FAILED!");
 
-    if (ParseLineFields(line, name) > 0) {
+    constexpr int NUM_DISKIO_FIELDS = 19;
+    if (ParseLineFields(line, name) >= NUM_DISKIO_FIELDS) {
         SetIoInfo(ioInfo, name);
         ioDatas_.push_back(ioInfo);
         fields_.clear();

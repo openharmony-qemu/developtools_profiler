@@ -146,7 +146,7 @@ void ProfilerCommandExecutor::ChildProcessCapture(const ProfilerCommandArgs& arg
         fdsan_close_with_tag(g_pipefd[PIPE_READ_END], PROFILER_FD_TAG);
         fdsan_close_with_tag(g_pipefd[PIPE_WRITE_END], PROFILER_FD_TAG);
         PROFILER_LOG_ERROR(LOG_CORE, "setsid error");
-        return;
+        _exit(1);
     }
     
     fdsan_close_with_tag(g_pipefd[PIPE_READ_END], PROFILER_FD_TAG);
@@ -155,16 +155,17 @@ void ProfilerCommandExecutor::ChildProcessCapture(const ProfilerCommandArgs& arg
     if (retVal <= 0) {
         PROFILER_LOG_ERROR(LOG_CORE, "write signal flag failed");
         fdsan_close_with_tag(g_pipefd[PIPE_WRITE_END], PROFILER_FD_TAG);
-        return;
+        _exit(1);
     }
     fdsan_close_with_tag(g_pipefd[PIPE_WRITE_END], PROFILER_FD_TAG);
     
     if (ProfilerSessionManager::GetInstance().Capture(config, args.traceKeepSecond, args.outputFile)) {
-        printf("DONE\n");
+        PROFILER_LOG_INFO(LOG_CORE, "DONE");
     }
     if (args.isKillProcess) {
         ProfilerProcessManager::GetInstance().KillDependentProcess();
     }
+    _exit(0);
 }
 
 void ProfilerCommandExecutor::ExecuteProfilerCapture(const ProfilerCommandArgs& args, const std::string& config)
@@ -179,6 +180,7 @@ void ProfilerCommandExecutor::ExecuteProfilerCapture(const ProfilerCommandArgs& 
         pid_t childPid = fork();
         if (childPid == 0) {
             ChildProcessCapture(args, config);
+            _exit(0);
         } else if (childPid > 0) {
             fdsan_close_with_tag(g_pipefd[PIPE_WRITE_END], PROFILER_FD_TAG);
             uint32_t exitFlag = 0;
@@ -196,6 +198,10 @@ void ProfilerCommandExecutor::ExecuteProfilerCapture(const ProfilerCommandArgs& 
                                   args.traceKeepSecond.c_str());
             }
             fdsan_close_with_tag(g_pipefd[PIPE_READ_END], PROFILER_FD_TAG);
+        } else {
+            PROFILER_LOG_ERROR(LOG_CORE, "fork error");
+            fdsan_close_with_tag(g_pipefd[PIPE_READ_END], PROFILER_FD_TAG);
+            fdsan_close_with_tag(g_pipefd[PIPE_WRITE_END], PROFILER_FD_TAG);
         }
     } else {
         // Blocking mode

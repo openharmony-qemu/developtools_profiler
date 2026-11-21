@@ -16,6 +16,9 @@
 #ifndef OHOS_PROFILER_LOGGING_H
 #define OHOS_PROFILER_LOGGING_H
 
+#include <cstdlib>
+#include <unistd.h>
+
 #define EXPORT_API __attribute__((visibility("default")))
 
 #undef NDEBUG
@@ -216,6 +219,27 @@ static inline std::string StringFormat(const char* fmt, ...)
         if (!(expr)) {                     \
             return retval;                 \
         }                                  \
+    } while (0)
+#endif  // FUZZ_TEST
+
+// fork() child processes only: log and _exit immediately instead of returning, so the
+// child never falls back into the parent's control flow.
+#ifndef FUZZ_TEST
+#define CHECK_TRUE_EXIT(expr, fmt, ...)                                                                                \
+    do {                                                                                                            \
+        if (!(expr)) {                                                                                              \
+            std::string str = std::string("CHECK_TRUE_EXIT(") + logging::StringFormat(fmt, ##__VA_ARGS__) +           \
+                              ") in " + __func__ + ":" + std::to_string(__LINE__) + "FAILED";                        \
+            HILOG_BASE_WARN(LOG_CORE, "%{public}s", str.c_str());                                                    \
+            _exit(EXIT_FAILURE);                                                                                    \
+        }                                                                                                           \
+    } while (0)
+#else
+#define CHECK_TRUE_EXIT(expr, fmt, ...) \
+    do {                               \
+        if (!(expr)) {                 \
+            _exit(EXIT_FAILURE);       \
+        }                              \
     } while (0)
 #endif  // FUZZ_TEST
 

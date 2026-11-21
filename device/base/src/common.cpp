@@ -102,7 +102,8 @@ bool IsProcessRunning(int& lockFileFd)
 
     std::string fileName = DEFAULT_PATH + processName + ".pid";
     umask(S_IWOTH);
-    int fd = open(fileName.c_str(), O_WRONLY | O_CREAT, static_cast<mode_t>(0664)); // 0664: rw-rw-r--
+    int fd = open(fileName.c_str(), O_WRONLY | O_CREAT | O_NOFOLLOW,
+                  static_cast<mode_t>(0664)); // 0664: rw-rw-r--
     if (fd < 0) {
         const int bufSize = 256;
         char buf[bufSize] = {0};
@@ -282,11 +283,12 @@ int KillProcess(int pid)
     if (pid == -1) {
         return -1;
     }
-    int stat;
+    int stat = -1;
     kill(pid, SIGTERM);
-    if (waitpid(pid, &stat, 0) == -1) {
+    while (waitpid(pid, &stat, 0) == -1) {
         if (errno != EINTR) {
             stat = -1;
+            break;
         }
     }
     return stat;
@@ -443,8 +445,10 @@ FILE* CustomPopen(const std::vector<std::string>& command, const char* type, int
     fdsan_exchange_owner_tag(fds[WRITE], 0, PROFILER_FD_TAG);
     pid_t pid = fork();
     if (pid == -1) {
-        perror("fork");
-        exit(1);
+        PROFILER_LOG_ERROR(LOG_CORE, "%s:fork failed {%s}", __func__, strerror(errno));
+        CustomFdClose(fds[READ], PROFILER_FD_TAG);
+        CustomFdClose(fds[WRITE], PROFILER_FD_TAG);
+        return nullptr;
     }
     if (pid == 0) {
         // execve : the last argv must be nullptr.
@@ -453,20 +457,17 @@ FILE* CustomPopen(const std::vector<std::string>& command, const char* type, int
             argv[i] = const_cast<char*>(command[i].data());
         }
         if (strncmp(type, "r", strlen(type)) == 0) {
-            CHECK_TRUE(CustomFdClose(fds[READ], PROFILER_FD_TAG) == 0, nullptr, "CustomFdClose failed!");
+            CHECK_TRUE_EXIT(CustomFdClose(fds[READ], PROFILER_FD_TAG) == 0, "CustomFdClose failed!");
             dup2(fds[WRITE], STDOUT_FILENO); // Redirect stdout to pipe
-            CHECK_TRUE(CustomFdClose(fds[WRITE], PROFILER_FD_TAG) == 0, nullptr, "CustomFdClose failed!");
+            CHECK_TRUE_EXIT(CustomFdClose(fds[WRITE], PROFILER_FD_TAG) == 0, "CustomFdClose failed!");
         } else {
-            CHECK_TRUE(CustomFdClose(fds[WRITE], PROFILER_FD_TAG) == 0, nullptr, "CustomFdClose failed!");
+            CHECK_TRUE_EXIT(CustomFdClose(fds[WRITE], PROFILER_FD_TAG) == 0, "CustomFdClose failed!");
             dup2(fds[READ], STDIN_FILENO); // Redirect stdin to pipe
-            CHECK_TRUE(CustomFdClose(fds[READ], PROFILER_FD_TAG) == 0, nullptr, "CustomFdClose failed!");
+            CHECK_TRUE_EXIT(CustomFdClose(fds[READ], PROFILER_FD_TAG) == 0, "CustomFdClose failed!");
         }
         setpgid(pid, pid);
         // exe path = argv[0]; exe name = argv[1]
-        if (execv(argv[0], &argv[1]) == -1) {
-            PROFILER_LOG_ERROR(LOG_CORE, "execv failed {%s:%s}", __func__, strerror(errno));
-            exit(EXIT_FAILURE);
-        }
+        CHECK_TRUE_EXIT(execv(argv[0], &argv[1]) != -1, "execv failed {%s:%s}", __func__, strerror(errno));
     }
     if (!needUnblock) {
         if (strncmp(type, "r", strlen(type)) == 0) {
@@ -708,6 +709,7 @@ bool CheckApplicationPermission(int pid, const std::string& processName)
     sptr<IRemoteObject> remoteObject = sam->GetSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID);
     CHECK_NOTNULL(remoteObject, false, "Get BundleMgr SA failed!");
     sptr<AppExecFwk::IBundleMgr> proxy = iface_cast<AppExecFwk::IBundleMgr>(remoteObject);
+    CHECK_NOTNULL(proxy, false, "Get BundleMgr proxy failed!");
     AppExecFwk::ApplicationInfo appInfo;
     bool ret = proxy->GetApplicationInfo(bundleName, AppExecFwk::GET_APPLICATION_INFO_WITH_DISABLE,
                                          AppExecFwk::Constants::ANY_USERID, appInfo);
@@ -741,6 +743,7 @@ bool CheckApplicationEncryped(int pid, const std::string& processName)
     sptr<IRemoteObject> remoteObject = sam->GetSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID);
     CHECK_NOTNULL(remoteObject, false, "Get BundleMgr SA failed!");
     sptr<AppExecFwk::IBundleMgr> proxy = iface_cast<AppExecFwk::IBundleMgr>(remoteObject);
+    CHECK_NOTNULL(proxy, false, "Get BundleMgr proxy failed!");
     AppExecFwk::ApplicationInfo appInfo;
     bool ret = proxy->GetApplicationInfo(bundleName, AppExecFwk::ApplicationFlag::GET_BASIC_APPLICATION_INFO,
                                          AppExecFwk::Constants::ANY_USERID, appInfo);
@@ -1137,6 +1140,11 @@ std::string GetFullTracePath(pid_t uid, pid_t pid, const std::string& processNam
         PROFILER_LOG_ERROR(LOG_CORE, "%s:invalid filename: %s", __func__, filename.c_str());
         return "";
     }
+    if (bundleName.empty() || bundleName.find("..") != std::string::npos ||
+        bundleName.find("/") != std::string::npos) {
+        PROFILER_LOG_ERROR(LOG_CORE, "%s:invalid bundleName: %s", __func__, bundleName.c_str());
+        return "";
+    }
     return HTRACE_PATH_PREFIX + std::to_string(uid / uidBase) + "/base/" + bundleName + HTRACE_PATH_SUFFIX + filename;
 }
 
@@ -1229,12 +1237,10 @@ static bool CopyFileWithRetry(uint32_t srcFd, const std::string& destPath, int m
             ret = true;
             break;
         }
-
-        std::ofstream ofs(destPath, std::ios::trunc);
-        if (!ofs.is_open()) {
+        if (ftruncate(dest, 0) < 0 || lseek(dest, 0, SEEK_SET) < 0) {
+            PROFILER_LOG_ERROR(LOG_CORE, "clear dest fd fail, error:%s", strerror(errno));
             break;
         }
-        ofs.close();
     } while (maxRetries-- > 0);
 
     fdsan_close_with_tag(dest, PROFILER_FD_TAG);
@@ -1486,22 +1492,8 @@ bool CreateFile(const std::string& filePath)
     return true;
 }
 
-bool CleanCmdOldenTraceFiles(const std::string& path)
+static void RemoveNativeMemoryFiles(std::map<fs::file_time_type, std::string>& fileInfos)
 {
-    std::error_code ec;
-    std::map<fs::file_time_type, std::string> fileInfos;
-    for (const auto& entry : fs::directory_iterator(path, ec)) {
-        if (ec) {
-            break;
-        }
-        std::string filename = entry.path().filename().string();
-        if (!IsHtraceFileName(filename)) {
-            continue;
-        }
-        auto lastWriteTime = fs::last_write_time(entry.path());
-        fileInfos[lastWriteTime] = filename;
-    }
-
     std::vector<fs::file_time_type> delNativeMemoryFiles;
     const std::string targetPath = "/data/local/tmp/";
     const std::string pattern = "native_memory_";
@@ -1520,11 +1512,31 @@ bool CleanCmdOldenTraceFiles(const std::string& path)
             }
         }
     }
-
     for (const auto& key : delNativeMemoryFiles) {
         fileInfos.erase(key);
     }
+}
 
+bool CleanCmdOldenTraceFiles(const std::string& path)
+{
+    std::error_code ec;
+    std::map<fs::file_time_type, std::string> fileInfos;
+    for (const auto& entry : fs::directory_iterator(path, ec)) {
+        if (ec) {
+            break;
+        }
+        std::string filename = entry.path().filename().string();
+        if (!IsHtraceFileName(filename)) {
+            continue;
+        }
+        auto lastWriteTime = fs::last_write_time(entry.path(), ec);
+        if (ec) {
+            ec.clear();
+            continue;
+        }
+        fileInfos[lastWriteTime] = filename;
+    }
+    RemoveNativeMemoryFiles(fileInfos);
     bool allOk = true;
     if (fileInfos.size() >= HTRACE_FILES_NUM) {
         size_t delCount = fileInfos.size() - HTRACE_FILES_NUM;

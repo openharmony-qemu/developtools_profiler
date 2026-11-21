@@ -478,6 +478,13 @@ bool FtraceParser::ParsePageHeader()
 
     pageHeader_.startpos = cur_;
     pageHeader_.endpos = cur_ + pageHeader_.size;
+    // security: `size` is derived from the page commit value which may be corrupted;
+    // the data area must never extend past the end of the page buffer.
+    if (pageHeader_.endpos > endOfPage_) {
+        PROFILER_LOG_ERROR(LOG_CORE, "page data size %" PRIu64 " exceeds page buffer!",
+                           static_cast<uint64_t>(pageHeader_.size));
+        return false;
+    }
     return true;
 }
 

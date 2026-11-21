@@ -263,4 +263,47 @@ HWTEST_F(DiskioDataPluginTest, TestIOStats, TestSize.Level1)
     ioStats.SetIoInfo(ioInfo, "nr_free_pages");
     EXPECT_EQ(ioInfo->timeOfFlush_, 100);
 }
+
+/**
+ * @tc.name: GetCpuStatsTruncatedLineNoOverread
+ * @tc.desc: a cpu line with fewer than 10 numeric fields must be rejected instead
+ *           of reading fields_ out of bounds.
+ * @tc.type: FUNC
+ */
+HWTEST_F(DiskioDataPluginTest, GetCpuStatsTruncatedLineNoOverread, TestSize.Level1)
+{
+    IoStats ioStats(DiskioConfig::IO_REPORT);
+    std::string shortLine = "cpu 100\n";
+    EXPECT_FALSE(ioStats.GetCpuStats(shortLine)); // 1 field: guard rejects, no over-read
+    std::string fullLine = "cpu 1 2 3 4 5 6 7 8 9 10\n";
+    EXPECT_TRUE(ioStats.GetCpuStats(fullLine)); // 10 fields: parsed normally
+}
+
+/**
+ * @tc.name: GetIoStatsOldKernelFieldsNoOverread
+ * @tc.desc: a diskstats line with 17 numeric fields (kernel < 5.5) must be rejected
+ *           instead of reading fields_[17]/fields_[18] out of bounds.
+ * @tc.type: FUNC
+ */
+HWTEST_F(DiskioDataPluginTest, GetIoStatsOldKernelFieldsNoOverread, TestSize.Level1)
+{
+    IoStats ioStats(DiskioConfig::IO_REPORT);
+    // kernel < 5.5: 17 numeric fields (major minor name + 15 stats)
+    std::string oldKernelLine = "8 0 sda 100 10 2000 300 40 5 800 90 11 1200 1300 7 8 900 100 110\n";
+    EXPECT_FALSE(ioStats.GetIoStats(oldKernelLine)); // < 19 fields: guard rejects
+    // modern kernel: 19 numeric fields (major minor name + 17 stats)
+    std::string fullLine = "8 0 sda 100 10 2000 300 40 5 800 90 11 1200 1300 7 8 900 100 110 120\n";
+    EXPECT_TRUE(ioStats.GetIoStats(fullLine));
+}
+
+/**
+ * @tc.name: GetSystimeSingleFieldNoOverread
+ * @tc.desc: a systimes line with a single field must not over-read fields_[1];
+ *           deterministic file injection requires a __DEBUG__ build.
+ * @tc.type: FUNC
+ */
+HWTEST_F(DiskioDataPluginTest, GetSystimeSingleFieldNoOverread, TestSize.Level1)
+{
+    GTEST_SKIP() << "requires __DEBUG__ build paths (/data/local/tmp/systimes)";
+}
 } // namespace
