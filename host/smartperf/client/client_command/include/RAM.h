@@ -32,6 +32,7 @@ enum {
     RAM_TENTH,
 };
 
+const size_t MAX_COLLECT_PROC_NUM = 5;
 struct PssValues {
     std::string gpuPssValue = "NA";
     std::string graphicPssValue = "NA";
