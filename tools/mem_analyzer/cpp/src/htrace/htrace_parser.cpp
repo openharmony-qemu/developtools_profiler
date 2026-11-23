@@ -41,7 +41,7 @@ TraceDB HtraceParse(const std::string& filePath, const RunContext& ctx)
     // 1. Validate magic number + dataType (profiler file)
     timer.Stage("Validating file magic number");
     if (!HtraceReader::IsProfilerFile(filePath)) {
-        throw std::runtime_error("Invalid file signature");
+        throw std::runtime_error("invalid htrace file: signature incorrect");
     }
     timer.Tick("validate");
 

@@ -37,15 +37,14 @@ bool RunTraceStreamer(const std::string& htracePath,
             }
             tried += candidate;
         }
+        log::Logd("trace_streamer tried: " + tried);
         if (error) {
-            *error = "trace_streamer not found. Tried: " + tried;
+            *error = "tool broken: trace_streamer not found.";
         }
         return false;
     }
 
-    std::vector<std::string> args = {"-e",
-                                     platform::AbsolutePath(dbPath),
-                                     platform::AbsolutePath(htracePath)};
+    std::vector<std::string> args = {"-e", platform::AbsolutePath(dbPath), platform::AbsolutePath(htracePath)};
     if (!soDir.empty()) {
         args.push_back("--So_dir");
         args.push_back(platform::AbsolutePath(soDir));
@@ -58,7 +57,7 @@ bool RunTraceStreamer(const std::string& htracePath,
     const int result = platform::RunProcessWithSpinner(streamer, args, "Running trace_streamer");
     if (result != 0) {
         if (error) {
-            *error = "trace_streamer conversion failed with code: " + std::to_string(result);
+            *error = "trace file parse fail: trace_streamer conversion failed with code: " + std::to_string(result);
         }
         return false;
     }
