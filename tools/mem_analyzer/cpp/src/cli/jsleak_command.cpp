@@ -125,13 +125,9 @@ private:
             log::Loge("Error: --leaklist is not supported with -b/--baseline");
             return 1;
         }
-        if (g.format == "json") {
-            log::Loge("Error: -f json is not supported with -b/--baseline yet");
-            return 1;
-        }
-        if (!g.format.empty() && g.format != "html") {
+        if (!g.format.empty() && g.format != "html" && g.format != "json") {
             log::Loge("Error: unsupported format '", g.format,
-                "' for -b/--baseline. Valid: html");
+                "' for -b/--baseline. Valid: html, json");
             return 1;
         }
 

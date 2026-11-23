@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 #pragma once
+#include "core/run_context.h"
 #include "formatter/json/json_writer.h"
 #include <string>
 
@@ -20,7 +21,7 @@ namespace mem_analyzer {
 
 /**
  * 快照对比报告的 HTML 输出（自包含交互式报告：泄漏对象 / 最短引用链两个 Tab）。
- * 入参为对比报告 json（schemaVersion 6）；writer 只做纯重组，不改分析层。
+ * 入参为对比报告 json；writer 只做纯重组，不改分析层。
  * 返回完整 HTML 文档内容。
  */
 std::string JsleakRenderCompareHtml(const json& report);
@@ -31,9 +32,10 @@ std::string JsleakRenderCompareHtml(const json& report);
 std::string JsleakWriteCompareHtml(const json& report, const std::string& outDir);
 
 /**
- * 写出对比报告 JSON（out_dir/snapshot-compare.json，schemaVersion 6），返回文件路径；
- * 失败返回空串。
+ * 写出对比报告 JSON（<baseline stem>-vs-<target stem>.json）：顶层 { meta, content }，
+ * content 仅保留结构化对比结论，报告头与 HTML 渲染字段在 writer 内剥离。
+ * 返回文件路径；失败返回空串。
  */
-std::string JsleakWriteCompareJson(const json& report, const std::string& outDir);
+std::string JsleakWriteCompareJson(const json& report, const RunContext& ctx, const std::string& outDir);
 
 } // namespace mem_analyzer

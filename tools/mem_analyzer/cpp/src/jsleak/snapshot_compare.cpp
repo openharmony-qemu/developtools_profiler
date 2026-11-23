@@ -14,6 +14,7 @@
  */
 #include "jsleak/snapshot_compare.h"
 #include "jsleak/property_tag_stage.h"
+#include "jsleak/ref_chain_stage.h"
 #include "jsleak/snapshot_parser.h"
 
 #include "config.h"
@@ -959,70 +960,228 @@ static json BuildCompareIcicleCharts(bool wantChains, bool wantLeaks,
     return icicleCharts;
 }
 
-static json BuildCompareMethodology()
-{
-    return {
-        {"objectIdentity", "snapshot node ID; IDs present in both snapshots are excluded "
-                           "before aggregation"},
-        {"pathMatching", "one representative shortest reference path per identity group; "
-                         "new/growth/replaced rows report snapshot B's path (falling back to A "
-                         "when B has none), removed/shrink rows report A's; weak, shortcut, and "
-                         "hidden edges excluded from the path search"},
-        {"retainedMetric", "summed retained size of added or removed nodes per exact "
-                           "extended-name object bucket"},
-        {"logicalGrouping", "dominator ancestry folds generic descendants and zero-count/zero-self "
-                            "carrier ancestors into the changed source-located descendant that "
-                            "explains their retained growth; component retained size is not "
-                            "added again"},
-        {"leakCandidateScope", "leak-rule matches among added and removed node IDs only; "
-                               "surviving node IDs are excluded"},
-        {"leakDetection", "property-tag rules only, as in the single-snapshot ArkUI/ArkTS leak "
-                          "report; JSLeakWatcher hash rules are not applied because comparison "
-                          "loads no leak list"},
-        {"presentationFiltering", "JSON and HTML contain the same top-n logical changes and top-n "
-                                  "changed leak objects per direction; only delta node IDs are "
-                                  "retained; the analysis mode (all/property-tag/top-chain) "
-                                  "selects which sections are produced"}
-    };
-}
-
 struct CompareAnalysisResult {
     json pathDeltas;
     json changedLeakObjects;
     json icicleCharts;
 };
 
+/// 条目 key：字符串直取，其他类型 dump；空串 = 无 baseline 匹配。
+static std::string EntryKeyOf(const json& item, const std::string& keyField)
+{
+    if (item.contains(keyField) && item[keyField].is_string()) {
+        return item[keyField].get<std::string>();
+    }
+    if (item.contains(keyField)) {
+        return item[keyField].dump();
+    }
+    return "";
+}
+
+static std::map<std::string, json> BuildKeyIndex(const json& arr, const std::string& keyField)
+{
+    std::map<std::string, json> index;
+    if (arr.is_array()) {
+        for (const auto& item : arr) {
+            const std::string key = EntryKeyOf(item, keyField);
+            if (!key.empty()) {
+                index[key] = item;
+            }
+        }
+    }
+    return index;
+}
+
+static int64_t TotalRetainedSizeOf(const json& entry)
+{
+    return entry.value("totalRetainedSize", static_cast<int64_t>(0));
+}
+
+static long long NodeCountOf(const json& entry)
+{
+    const json& ids = entry.value("nodeIds", json::array());
+    return static_cast<long long>(ids.size());
+}
+
+static json MakeDeltas(int64_t sizeDelta, long long countDelta, const char* change)
+{
+    return json{{"retainedSizeDelta", sizeDelta}, {"nodeCountDelta", countDelta}, {"change", change}};
+}
+
+enum class DeltaKind { GROWTH, SHRINK, STABLE };
+
+static DeltaKind ClassifyDelta(int64_t sizeDelta, long long countDelta)
+{
+    if (sizeDelta > 0 || (sizeDelta == 0 && countDelta > 0)) {
+        return DeltaKind::GROWTH;
+    }
+    if (sizeDelta < 0 || (sizeDelta == 0 && countDelta < 0)) {
+        return DeltaKind::SHRINK;
+    }
+    return DeltaKind::STABLE;
+}
+
+static const char* DeltaChangeName(DeltaKind kind)
+{
+    switch (kind) {
+        case DeltaKind::GROWTH:
+            return "growth";
+        case DeltaKind::SHRINK:
+            return "shrink";
+        case DeltaKind::STABLE:
+            return "stable";
+    }
+    return "stable";
+}
+
+/// 数组差异对比（按 keyField 连接）：仅输出有差异的条目，change ∈ {new, removed, growth, shrink}。
+static json CompareWithDeltas(const json& baselineArr, const json& targetArr, const std::string& keyField)
+{
+    json result = json::array();
+    std::map<std::string, json> baselineIndex = BuildKeyIndex(baselineArr, keyField);
+    if (!targetArr.is_array()) {
+        return result;
+    }
+    for (const auto& target : targetArr) {
+        json entry = target;
+        const auto it = baselineIndex.find(EntryKeyOf(target, keyField));
+        if (it != baselineIndex.end()) {
+            const int64_t sizeDelta = TotalRetainedSizeOf(entry) - TotalRetainedSizeOf(it->second);
+            const long long countDelta = NodeCountOf(entry) - NodeCountOf(it->second);
+            const DeltaKind kind = ClassifyDelta(sizeDelta, countDelta);
+            if (kind != DeltaKind::STABLE) {
+                entry["deltas"] = MakeDeltas(sizeDelta, countDelta, DeltaChangeName(kind));
+                result.push_back(std::move(entry));
+            }
+            baselineIndex.erase(it);
+        } else {
+            entry["deltas"] = MakeDeltas(TotalRetainedSizeOf(entry), NodeCountOf(entry), "new");
+            result.push_back(std::move(entry));
+        }
+    }
+    // baseline 有但 target 没有的 → removed 条目
+    for (const auto& [key, base] : baselineIndex) {
+        json entry = base;
+        entry["deltas"] = MakeDeltas(-TotalRetainedSizeOf(base), -NodeCountOf(base), "removed");
+        result.push_back(std::move(entry));
+    }
+    return result;
+}
+
+/// propertyTagObjects（dict）差异对比：仅输出有差异的条目。
+static json ComparePropertyTagWithDeltas(const json& baseline, const json& target)
+{
+    json result = json::object();
+    if (!target.is_object()) {
+        return result;
+    }
+    json baselineRemaining = baseline.is_object() ? baseline : json::object();
+    for (auto it = target.begin(); it != target.end(); ++it) {
+        json entry = it.value();
+        auto baseIt = baselineRemaining.find(it.key());
+        if (baseIt != baselineRemaining.end()) {
+            const long long sizeDelta =
+                static_cast<long long>(entry.value("totalRetainedSize", uint64_t{0})) -
+                static_cast<long long>(baseIt.value().value("totalRetainedSize", uint64_t{0}));
+            const long long countDelta =
+                static_cast<long long>(entry.value("totalNodeCount", uint64_t{0})) -
+                static_cast<long long>(baseIt.value().value("totalNodeCount", uint64_t{0}));
+            const DeltaKind kind = ClassifyDelta(sizeDelta, countDelta);
+            baselineRemaining.erase(baseIt);
+            if (kind == DeltaKind::STABLE) {
+                continue;
+            }
+            entry["deltas"] = {
+                {"retainedSizeDelta", sizeDelta},
+                {"nodeCountDelta", countDelta},
+                {"change", DeltaChangeName(kind)}
+            };
+        } else {
+            entry["deltas"] = {
+                {"retainedSizeDelta", static_cast<long long>(entry.value("totalRetainedSize", uint64_t{0}))},
+                {"nodeCountDelta", static_cast<long long>(entry.value("totalNodeCount", uint64_t{0}))},
+                {"change", "new"}
+            };
+        }
+        result[it.key()] = std::move(entry);
+    }
+    // baseline 有但 target 没有的 → removed 条目
+    for (auto baseIt = baselineRemaining.begin(); baseIt != baselineRemaining.end(); ++baseIt) {
+        json entry = baseIt.value();
+        entry["deltas"] = {
+            {"retainedSizeDelta", -static_cast<long long>(baseIt.value().value("totalRetainedSize", uint64_t{0}))},
+            {"nodeCountDelta", -static_cast<long long>(baseIt.value().value("totalNodeCount", uint64_t{0}))},
+            {"change", "removed"}
+        };
+        result[baseIt.key()] = std::move(entry);
+    }
+    return result;
+}
+
+// 在两份快照上各跑一次单快照分析，对两键结果作差异对比。
+static json BuildCompareAnalysisKeys(const CompareAnalysisInput& input)
+{
+    json out = json::object();
+    // 与 usage.md 的 -m 契约及 wantChains/wantLeaks 门控语义对齐。
+    const bool wantTags = input.mode != "top-chain";
+    const bool wantChains = input.mode != "property-tag";
+
+    if (wantTags) {
+        PropertyTagStage baselineTagStage("");
+        json baselineTags = baselineTagStage.Analyze(input.baseline, [](uint32_t) { return true; });
+        PropertyTagStage targetTagStage("");
+        json targetTags = targetTagStage.Analyze(input.target, [](uint32_t) { return true; });
+        out["propertyTagObjects"] = ComparePropertyTagWithDeltas(baselineTags, targetTags);
+    }
+
+    if (wantChains) {
+        RefChainStage baselineChainStage("top-chain", nullptr, "topRefChains", std::nullopt,
+            static_cast<size_t>(input.topN), std::unordered_set<std::string>{"SyntheticRoot"});
+        baselineChainStage.Run(input.baseline);
+        json baselineChains = baselineChainStage.ToJson();
+
+        RefChainStage targetChainStage("top-chain", nullptr, "topRefChains", std::nullopt,
+            static_cast<size_t>(input.topN), std::unordered_set<std::string>{"SyntheticRoot"});
+        targetChainStage.Run(input.target);
+        json targetChains = targetChainStage.ToJson();
+        out["topRefChains"] = CompareWithDeltas(baselineChains, targetChains, "chain");
+    }
+
+    return out;
+}
+
 static json BuildCompareReport(const CompareAnalysisInput& input,
     const CompareAnalysisResult& result)
 {
-    const std::string interpretation =
-        input.mode == "property-tag" ? "difference-with-property-tag-leak-analysis" :
-        input.mode == "top-chain"  ? "difference-with-shortest-reference-chain-analysis" :
-                               "difference-with-changed-object-leak-analysis";
-    return {
-        {"schemaVersion", 6},
-        {"reportType", "snapshot-difference"},
-        {"generatedAt", FormatReadableTimestamp(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::system_clock::now().time_since_epoch()).count())},
-        {"duration", "未知（快照对比不采集运行时长）"},
-        {"process", "未知（快照文件不含进程信息）"},
-        {"mode", input.mode},
-        {"inputFormat", SnapshotInputFormat(input.baselineFile)},
-        {"analysisType", SnapshotInputFormat(input.baselineFile) + " comparison"},
-        {"interpretation", interpretation},
-        {"baseline", {{"role", "baseline/control"}, {"file", platform::Basename(input.baselineFile)},
-                       {"heapSize", HeapSizeOf(input.baseline)}}},
-        {"target", {{"role", "target/treatment"}, {"file", platform::Basename(input.targetFile)},
-                     {"heapSize", HeapSizeOf(input.target)}}},
-        {"summary", {{"deltaHeapSize", static_cast<int64_t>(HeapSizeOf(input.target)) -
-                                        static_cast<int64_t>(HeapSizeOf(input.baseline))}}},
-        {"pathDeltas", result.pathDeltas},
-        {"leakObjInfo", result.changedLeakObjects},
-        {"icicleCharts", result.icicleCharts},
-        {"limits", {{"topNPerDirection", input.topN}}},
-        {"methodology", BuildCompareMethodology()}
-    };
+    json compareKeys = BuildCompareAnalysisKeys(input);
+    json summaryOut = {{"deltaHeapSize", static_cast<int64_t>(HeapSizeOf(input.target)) -
+                           static_cast<int64_t>(HeapSizeOf(input.baseline))}};
+    json baselineOut = {{"role", "baseline/control"}, {"file", platform::Basename(input.baselineFile)},
+                        {"heapSize", HeapSizeOf(input.baseline)}};
+    json targetOut = {{"role", "target/treatment"}, {"file", platform::Basename(input.targetFile)},
+                      {"heapSize", HeapSizeOf(input.target)}};
+
+    // 键序即输出顺序；pathDeltas/leakObjInfo/icicleCharts 由 JSON writer 剥离。
+    json out = json::object();
+    out["generatedAt"] = FormatReadableTimestamp(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+    out["duration"] = "未知（快照对比不采集运行时长）";
+    out["process"] = "未知（快照文件不含进程信息）";
+    out["analysisType"] = SnapshotInputFormat(input.baselineFile) + " comparison";
+    out["summary"] = std::move(summaryOut);
+    out["baseline"] = std::move(baselineOut);
+    out["target"] = std::move(targetOut);
+    if (compareKeys.contains("propertyTagObjects")) {
+        out["propertyTagObjects"] = std::move(compareKeys["propertyTagObjects"]);
+    }
+    if (compareKeys.contains("topRefChains")) {
+        out["topRefChains"] = std::move(compareKeys["topRefChains"]);
+    }
+    out["pathDeltas"] = result.pathDeltas;
+    out["leakObjInfo"] = result.changedLeakObjects;
+    out["icicleCharts"] = result.icicleCharts;
+    return out;
 }
 
 json JsleakCompareAnalyzeImpl(const CompareAnalysisInput& input)
