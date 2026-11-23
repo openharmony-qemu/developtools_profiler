@@ -2524,7 +2524,7 @@ HWTEST_F(StackPreprocessTest, ResolveDmaSizeUpdatesSizeTest, TestSize.Level0)
     rawStack->stackContext->type = MEMORY_USING_MSG;
     rawStack->stackContext->pid = testPid;
     rawStack->stackContext->addr = reinterpret_cast<void*>(testFd | RES_DMABUF_MASK);
-    rawStack->stackContext->mallocSize = 1;
+    rawStack->stackContext->mallocSize = 0;
     auto hookRecord = std::make_shared<HookRecord>(rawStack);
 
     StackPreprocess::DmaFdSizeMap dmaFdSizeMap;
@@ -2555,7 +2555,7 @@ HWTEST_F(StackPreprocessTest, ResolveDmaSizeRejectsFilteredSizeTest, TestSize.Le
     rawStack->stackContext->type = MEMORY_USING_MSG;
     rawStack->stackContext->pid = testPid;
     rawStack->stackContext->addr = reinterpret_cast<void*>(testFd | RES_DMABUF_MASK);
-    rawStack->stackContext->mallocSize = 1;
+    rawStack->stackContext->mallocSize = 0;
     auto hookRecord = std::make_shared<HookRecord>(rawStack);
 
     StackPreprocess::DmaFdSizeMap dmaFdSizeMap;
@@ -2566,7 +2566,33 @@ HWTEST_F(StackPreprocessTest, ResolveDmaSizeRejectsFilteredSizeTest, TestSize.Le
     bool result = preprocess.ResolveDmaSize(hookRecord);
 
     EXPECT_FALSE(result);
-    EXPECT_EQ(rawStack->stackContext->mallocSize, 1U);
+}
+
+/*
+@tc.name: ResolveDmaSizeKeepsClientResolvedSizeTest
+@tc.desc: test ResolveDmaSize keeps client-resolved size without daemon-side filtering.
+@tc.type: FUNC
+*/
+HWTEST_F(StackPreprocessTest, ResolveDmaSizeKeepsClientResolvedSizeTest, TestSize.Level0)
+{
+    NativeHookConfig hookConfig;
+    hookConfig.set_filter_size(1024);
+    StackPreprocess preprocess(nullptr, hookConfig, 0);
+
+    constexpr uint32_t testPid = 1234;
+    constexpr uint32_t testFd = 5;
+    constexpr size_t clientResolvedSize = 512;
+    auto rawStack = MakeRawStack(0, 0, DMABUF_MASK_INDEX + 1);
+    rawStack->stackContext->type = MEMORY_USING_MSG;
+    rawStack->stackContext->pid = testPid;
+    rawStack->stackContext->addr = reinterpret_cast<void*>(testFd | RES_DMABUF_MASK);
+    rawStack->stackContext->mallocSize = clientResolvedSize;
+    auto hookRecord = std::make_shared<HookRecord>(rawStack);
+
+    bool result = preprocess.ResolveDmaSize(hookRecord);
+
+    EXPECT_TRUE(result);
+    EXPECT_EQ(rawStack->stackContext->mallocSize, clientResolvedSize);
 }
 
 /*

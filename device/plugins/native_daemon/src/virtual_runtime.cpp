@@ -158,11 +158,11 @@ bool VirtualRuntime::SymbolizeFrame(CallFrame& callFrame, pid_t pid, pid_t tid)
     DfxSymbol symbol;
     const perf_callchain_context context = PERF_CONTEXT_MAX;
     GetSymbol(symbol, callFrame, pid, tid, context, map, entry.filePathId, true);
-    callFrame.isJsFrame_ = true;
     if (!symbol.IsValid()) {
         return false;
     }
     MakeCallFrame(symbol, callFrame);
+    callFrame.isJsFrame_ = true;
     return true;
 }
 

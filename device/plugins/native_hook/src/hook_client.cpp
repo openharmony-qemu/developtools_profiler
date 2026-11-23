@@ -27,6 +27,7 @@
 #include <sys/time.h>
 #include <sys/prctl.h>
 #include <sys/mman.h>
+#include <unistd.h>
 #include <unordered_map>
 #include <unordered_set>
 #include <thread>
@@ -1306,6 +1307,33 @@ int hook_prctl(int(*fn)(int, ...),
     return ret;
 }
 
+static bool IsDmaFd(int fd)
+{
+    char path[FD_PATH_LENGTH] = {0};
+    if (snprintf_s(path, FD_PATH_LENGTH, FD_PATH_LENGTH - 1, "/proc/self/fd/%d", fd) < 0) {
+        return false;
+    }
+    char linkName[FD_PATH_LENGTH] = {0};
+    ssize_t len = readlink(path, linkName, FD_PATH_LENGTH - 1);
+    if (len <= 0) {
+        return false;
+    }
+    linkName[len] = '\0';
+    // dma-buf fds link to "anon_inode:dmabuf"
+    return strcmp(linkName, "anon_inode:dmabuf") == 0;
+}
+
+static size_t GetDmaFdSize(int fd)
+{
+    off_t orig = lseek(fd, 0, SEEK_CUR);
+    if (orig < 0) {
+        return 0;
+    }
+    off_t size = lseek(fd, 0, SEEK_END);
+    lseek(fd, orig, SEEK_SET);
+    return size > 0 ? static_cast<size_t>(size) : 0;
+}
+
 void __attribute__((noinline)) hook_memtrace(void* addr, size_t size, const char* tag, bool isUsing)
 {
     if (!HookGuard::IsReady() || HookGuard::ShouldSkipMemtrace() || g_clientConfig.isSaMode) {
@@ -1401,6 +1429,21 @@ void __attribute__((noinline)) hook_restrace(unsigned long long mask,
         return;
     }
     bool deferDmaSize = mask == RES_DMABUF_MASK && size == FD_SIZE && isUsing;
+    if (deferDmaSize && g_clientConfig.fullAnalysisEnable) {
+        int fd = static_cast<int>(reinterpret_cast<uintptr_t>(addr));
+        // musl reports every dup'ed fd with RES_DMABUF_MASK regardless of its type;
+        // drop non-dma fds here so neither the stack walk nor the daemon sees them.
+        if (!IsDmaFd(fd)) {
+            return;
+        }
+        size_t realSize = GetDmaFdSize(fd);
+        if (realSize > 0) {
+            size = realSize;
+            deferDmaSize = false;
+        } else {
+            size = 0;
+        }
+    }
     if (mask == RES_DMABUF_MASK) {
         addr = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(addr) | RES_DMABUF_MASK);
     }
