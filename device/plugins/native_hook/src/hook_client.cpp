@@ -1103,6 +1103,9 @@ static bool RefreshMmapRawData(StackRawData &rawdata, int prot, int flags, int f
             if (!ohos_set_filter_size(length, nullptr)) {
                 return false;
             }
+            if (isAshmem && HookGuard::ShouldSample(length, g_sampleKey)) {
+                return false;
+            }
             rawdata.type = MEMORY_USING_MSG;
             FillNodeInfo(rawdata);
         }
@@ -1409,6 +1412,33 @@ inline void SendDmaCloseData(T& data, unsigned long long mask, void* addr,
         param.stackSize, reinterpret_cast<uint64_t>(data.addr) % g_sharedMemCount);
 }
 
+static bool ShouldSkipRestraceSample(unsigned long long mask, unsigned long long combineVal,
+    void* addr, size_t size, bool isUsing)
+{
+    if (mask == RES_FD_MASK) {
+        return false;
+    }
+    constexpr unsigned long long sampleMask =
+        RES_GPU_MASK | RES_DMABUF_MASK | RES_FD_DMABUF | RES_ASHMEM_MASK | RES_FD_ASHMEM;
+    if (!(combineVal & sampleMask)) {
+        return false;
+    }
+    if (isUsing) {
+        if (HookGuard::ShouldSample(size, g_sampleKey)) {
+            return true;
+        }
+        AddAllocAddr(addr);
+        return false;
+    }
+    std::weak_ptr<AddressHandler> weakHandler = g_addrHandler;
+    auto addrHandler = weakHandler.lock();
+    if ((g_clientConfig.sampleInterval >= THRESHOLD) && (addrHandler != nullptr) &&
+        !addrHandler->CheckAddr(reinterpret_cast<uint64_t>(addr))) {
+        return true;
+    }
+    return false;
+}
+
 void __attribute__((noinline)) hook_restrace(unsigned long long mask,
     void* addr, size_t size, const char* tag, bool isUsing)
 {
@@ -1450,6 +1480,9 @@ void __attribute__((noinline)) hook_restrace(unsigned long long mask,
     if (!deferDmaSize && (isUsing || size != 0) &&
         ((mask & (RES_FD_MASK | RES_THREAD_MASK | RES_ARK_LOCAL_HANDLE | RES_ARK_GLOBAL_HANDLE)) == 0) &&
         !ohos_set_filter_size(size, nullptr)) {
+        return;
+    }
+    if (!deferDmaSize && ShouldSkipRestraceSample(mask, combineVal, addr, size, isUsing)) {
         return;
     }
 
