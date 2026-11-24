@@ -81,7 +81,7 @@ struct GwpAsanParams {
 };
 
 constexpr std::pair<TraceErrorCode, const char*> TraceErrorCodeMap[]  = {
-    {TraceErrorCode::TRACE_INVALID_ARGUMENT, "Invalid parameter."},
+    {TraceErrorCode::TRACE_INVALID_ARGUMENT, "Parameter error. The parameter value is invalid."},
     {TraceErrorCode::TRACE_ABNORMAL, "Remote service exception."},
     {TraceErrorCode::TRACE_STORAGE_LIMIT, "Trace storage limit reached."},
     {TraceErrorCode::RESOURCE_UNAVAILABLE, "Resource unavailable."},
@@ -103,7 +103,7 @@ napi_value ResolveTraceErrorCode(napi_env env, const TraceErrorCode errCode)
 }
 
 static bool GetDumpParam(napi_env env, napi_callback_info info,
-    int& serviceId, int& fd, std::vector<std::u16string>& args)
+    int& serviceId, int& fd, std::vector<std::u16string>& args, std::string& errMsg)
 {
     constexpr int valueNum = 3;
     size_t argc = valueNum;
@@ -112,25 +112,30 @@ static bool GetDumpParam(napi_env env, napi_callback_info info,
     void *data = nullptr;
     napi_get_cb_info(env, info, &argc, argv, &thisVar, &data);
     if (argc != valueNum) {
+        errMsg = BuildParamCountError(valueNum, argc);
         HILOG_ERROR(LOG_CORE, "invalid number = %{public}zu of params.", argc);
         return false;
     }
     if (!GetNapiInt32Value(env, argv[FIRST_POS], serviceId)) {
+        errMsg = BuildParamTypeMismatchError(FIRST_POS, "number", env, argv[FIRST_POS]);
         HILOG_ERROR(LOG_CORE, "Get input serviceId failed.");
         return false;
     }
     if (!GetNapiInt32Value(env, argv[SECOND_POS], fd)) {
+        errMsg = BuildParamTypeMismatchError(SECOND_POS, "number", env, argv[SECOND_POS]);
         HILOG_ERROR(LOG_CORE, "Get input fd failed.");
         return false;
     }
     uint32_t arraySize = 0;
     if (!GetNapiArrayLength(env, argv[THIRD_POS], arraySize)) {
+        errMsg = BuildParamTypeMismatchError(THIRD_POS, "Array<string>", env, argv[THIRD_POS]);
         HILOG_ERROR(LOG_CORE, "Get input args failed.");
         return false;
     }
     for (uint32_t i = 0; i < arraySize; i++) {
         napi_value jsValue = nullptr;
         if (napi_get_element(env, argv[THIRD_POS], i, &jsValue) != napi_ok) {
+            errMsg = "Parameter error. The elements of Param[2] must be of string type.";
             HILOG_ERROR(LOG_CORE, "get_element -> Get input args failed.");
             return false;
         }
@@ -138,6 +143,7 @@ static bool GetDumpParam(napi_env env, napi_callback_info info,
         size_t bufLen = 0;
         char buf[bufSize] = {0};
         if (napi_get_value_string_utf8(env, jsValue, buf, bufSize - 1, &bufLen) != napi_ok) {
+            errMsg = "Parameter error. The elements of Param[2] must be of string type.";
             HILOG_ERROR(LOG_CORE, "get_value -> Get input args failed.");
             return false;
         }
@@ -148,18 +154,20 @@ static bool GetDumpParam(napi_env env, napi_callback_info info,
 }
 
 static bool GetTraceParam(napi_env env, napi_callback_info info,
-    uint32_t& traceFlag, uint32_t& limitSize, std::vector<uint64_t>& tags)
+    uint32_t& traceFlag, uint32_t& limitSize, std::vector<uint64_t>& tags, std::string& errMsg)
 {
     constexpr int valueNum = 3;
     size_t argc = valueNum;
     napi_value argv[valueNum] = {nullptr};
     napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
     if (argc != valueNum) {
+        errMsg = BuildParamCountError(valueNum, argc);
         HILOG_ERROR(LOG_CORE, "invalid numbers of params!");
         return false;
     }
     uint32_t arraySize = 0;
     if (!GetNapiArrayLength(env, argv[FIRST_POS], arraySize)) {
+        errMsg = BuildParamTypeMismatchError(FIRST_POS, "Array<bigint>", env, argv[FIRST_POS]);
         HILOG_ERROR(LOG_CORE, "Get input tags failed.");
         return false;
     }
@@ -168,64 +176,99 @@ static bool GetTraceParam(napi_env env, napi_callback_info info,
     for (uint32_t i = 0; i < arraySize; ++i) {
         napi_value jsValue = nullptr;
         if (napi_get_element(env, argv[FIRST_POS], i, &jsValue) != napi_ok) {
+            errMsg = "Parameter error. The elements of Param[0] must be of bigint type.";
             HILOG_ERROR(LOG_CORE, "get_element -> Get input tags failed.");
             return false;
         }
         if (napi_get_value_bigint_uint64(env, jsValue, &tag, &lossless) != napi_ok) {
+            errMsg = "Parameter error. The elements of Param[0] must be of bigint type.";
             HILOG_ERROR(LOG_CORE, "Get input tags failed.");
             return false;
         }
         tags.push_back(tag);
     }
     if (!GetNapiUint32Value(env, argv[SECOND_POS], traceFlag)) {
+        errMsg = BuildParamTypeMismatchError(SECOND_POS, "TraceFlag", env, argv[SECOND_POS]);
         HILOG_ERROR(LOG_CORE, "Get input traceFlag failed.");
         return false;
     }
     if (!GetNapiUint32Value(env, argv[THIRD_POS], limitSize)) {
+        errMsg = BuildParamTypeMismatchError(THIRD_POS, "number", env, argv[THIRD_POS]);
         HILOG_ERROR(LOG_CORE, "Get input limitSize failed.");
         return false;
     }
     return true;
 }
 
+static bool GetRequiredStringProperty(napi_env env, napi_value config, const char* name,
+    std::string& out, std::string& errMsg)
+{
+    napi_value value = nullptr;
+    if (!GetNapiObjectProperty(env, config, name, value)) {
+        errMsg = BuildPropertyRequiredError(FIRST_POS, name);
+        return false;
+    }
+    if (!GetNapiStringValue(env, value, out)) {
+        errMsg = BuildPropertyTypeMismatchError(FIRST_POS, name, "string", env, value);
+        return false;
+    }
+    return true;
+}
+
+static bool GetRequiredNumberProperty(napi_env env, napi_value config, const char* name,
+    uint32_t& out, std::string& errMsg)
+{
+    napi_value value = nullptr;
+    if (!GetNapiObjectProperty(env, config, name, value)) {
+        errMsg = BuildPropertyRequiredError(FIRST_POS, name);
+        return false;
+    }
+    if (!GetNapiUint32Value(env, value, out)) {
+        errMsg = BuildPropertyTypeMismatchError(FIRST_POS, name, "number", env, value);
+        return false;
+    }
+    return true;
+}
+
 static bool GetTraceParam(napi_env env, napi_callback_info info,
-    std::string& identifier, uint32_t& bufferSize, uint32_t& duration)
+    std::string& identifier, uint32_t& bufferSize, uint32_t& duration, std::string& errMsg)
 {
     constexpr int valueNum = 1;
     size_t argc = valueNum;
     napi_value argv[valueNum] = {nullptr};
     napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
     if (argc != valueNum) {
+        errMsg = BuildParamCountError(valueNum, argc);
         HILOG_ERROR(LOG_CORE, "invalid numbers of params.");
         return false;
     }
     auto config = argv[FIRST_POS];
     if (!MatchValueType(env, config, napi_object)) {
+        errMsg = BuildParamTypeMismatchError(FIRST_POS, "RequestTraceConfig", env, config);
         HILOG_ERROR(LOG_CORE, "The type of options must be RequestTraceConfig.");
         return false;
     }
-    napi_value nIdentifier = nullptr;
-    if (!GetNapiObjectProperty(env, config, "identifier", nIdentifier) ||
-        !GetNapiStringValue(env, nIdentifier, identifier)) {
+    if (!GetRequiredStringProperty(env, config, "identifier", identifier, errMsg)) {
         HILOG_ERROR(LOG_CORE, "Get input identifier failed.");
         return false;
     }
-    napi_value nBufferSize = nullptr;
-    if (!GetNapiObjectProperty(env, config, "bufferSizeKb", nBufferSize) ||
-        !GetNapiUint32Value(env, nBufferSize, bufferSize)) {
+    if (!GetRequiredNumberProperty(env, config, "bufferSizeKb", bufferSize, errMsg)) {
         HILOG_ERROR(LOG_CORE, "Get input bufferSize failed.");
         return false;
     }
-    napi_value nDuration = nullptr;
-    if (!GetNapiObjectProperty(env, config, "durationMs", nDuration) ||
-        !GetNapiUint32Value(env, nDuration, duration)) {
+    if (!GetRequiredNumberProperty(env, config, "durationMs", duration, errMsg)) {
         HILOG_ERROR(LOG_CORE, "Get input duration failed.");
         return false;
     }
     // Reserved field for future use, check value type
     napi_value nReserved = nullptr;
-    if (!GetNapiObjectProperty(env, config, "reserved", nReserved) ||
-        !MatchValueType(env, nReserved, napi_number)) {
+    if (!GetNapiObjectProperty(env, config, "reserved", nReserved)) {
+        errMsg = BuildPropertyRequiredError(FIRST_POS, "reserved");
+        HILOG_ERROR(LOG_CORE, "Check reserved type failed.");
+        return false;
+    }
+    if (!MatchValueType(env, nReserved, napi_number)) {
+        errMsg = BuildPropertyTypeMismatchError(FIRST_POS, "reserved", "number", env, nReserved);
         HILOG_ERROR(LOG_CORE, "Check reserved type failed.");
         return false;
     }
@@ -264,9 +307,9 @@ napi_value StartJsCpuProfiling(napi_env env, napi_callback_info info)
 {
     ApiInvokeRecorder apiInvokeRecorder("startJsCpuProfiling");
     std::string fileName;
-    if (!GetTheOnlyStringParam(env, info, fileName)) {
+    std::string paramErrorMessage;
+    if (!GetTheOnlyStringParam(env, info, fileName, &paramErrorMessage)) {
         apiInvokeRecorder.SetErrorCode(ErrorCode::PARAMETER_ERROR);
-        std::string paramErrorMessage = "Invalid parameter, require a string parameter.";
         napi_throw_error(env, std::to_string(ErrorCode::PARAMETER_ERROR).c_str(), paramErrorMessage.c_str());
         return CreateUndefined(env);
     }
@@ -380,8 +423,8 @@ static napi_value GetServiceDump(napi_env env, napi_callback_info info)
     int serviceAbilityId = 0;
     int fd = 0;
     std::vector<std::u16string> args;
-    if (!GetDumpParam(env, info, serviceAbilityId, fd, args)) {
-        std::string paramErrorMessage = "The parameter check failed.";
+    std::string paramErrorMessage;
+    if (!GetDumpParam(env, info, serviceAbilityId, fd, args, paramErrorMessage)) {
         napi_throw_error(env, std::to_string(ErrorCode::PARAMETER_ERROR).c_str(), paramErrorMessage.c_str());
         return CreateUndefined(env);
     }
@@ -434,11 +477,16 @@ static napi_value RemoveNapiWrap(napi_env env, napi_callback_info info)
     napi_value thisVar = nullptr;
     void *data = nullptr;
     napi_get_cb_info(env, info, &argc, argv, &thisVar, &data);
-    if (argc != REMOVE_NAPI_WRAP_PARAM_COUNT ||
-        (!MatchValueType(env, argv[FIRST_POS], napi_object) ||
-        !MatchValueType(env, argv[SECOND_POS], napi_boolean))) {
+    std::string paramErrorMessage;
+    if (argc != REMOVE_NAPI_WRAP_PARAM_COUNT) {
+        paramErrorMessage = BuildParamCountError(REMOVE_NAPI_WRAP_PARAM_COUNT, argc);
+    } else if (!MatchValueType(env, argv[FIRST_POS], napi_object)) {
+        paramErrorMessage = BuildParamTypeMismatchError(FIRST_POS, "object", env, argv[FIRST_POS]);
+    } else if (!MatchValueType(env, argv[SECOND_POS], napi_boolean)) {
+        paramErrorMessage = BuildParamTypeMismatchError(SECOND_POS, "boolean", env, argv[SECOND_POS]);
+    }
+    if (!paramErrorMessage.empty()) {
         HILOG_DEBUG(LOG_CORE, "RemoveNapiWrap Failed to parse parameters, argc %{public}d", (int)argc);
-        std::string paramErrorMessage = "The parameter check failed.";
         napi_throw_error(env, std::to_string(ErrorCode::PARAMETER_ERROR).c_str(), paramErrorMessage.c_str());
         return CreateUndefined(env);
     }
@@ -628,9 +676,10 @@ napi_value GetAppNativeMemInfoWithCache(napi_env env, napi_callback_info info)
     napi_get_cb_info(env, info, &argc, &argv, nullptr, nullptr);
     bool forceRefresh = false;
     if (argc > paramNum || (argc == paramNum && !OHOS::HiviewDFX::GetNapiBoolValue(env, argv, forceRefresh))) {
-        constexpr auto paramErrorMessage = "Invalid argument";
+        std::string paramErrorMessage = (argc > paramNum) ? BuildParamCountError(paramNum, argc)
+            : BuildParamTypeMismatchError(FIRST_POS, "boolean", env, argv);
         apiInvokeRecorder.SetErrorCode(ErrorCode::PARAMETER_ERROR);
-        napi_throw_error(env, std::to_string(ErrorCode::PARAMETER_ERROR).c_str(), paramErrorMessage);
+        napi_throw_error(env, std::to_string(ErrorCode::PARAMETER_ERROR).c_str(), paramErrorMessage.c_str());
         return CreateUndefined(env);
     }
     auto memInfoOption = HidebugNativeInterface::GetInstance().GetAppNativeMemInfo(!forceRefresh);
@@ -695,10 +744,10 @@ napi_value StartAppTraceCapture(napi_env env, napi_callback_info info)
     uint32_t traceFlag = 0;
     uint32_t limitSize = 0;
     std::vector<uint64_t> tags;
-    if (!GetTraceParam(env, info, traceFlag, limitSize, tags)) {
-        constexpr auto paramErrorMessage = "Invalid argument";
+    std::string paramErrorMessage;
+    if (!GetTraceParam(env, info, traceFlag, limitSize, tags, paramErrorMessage)) {
         apiInvokeRecorder.SetErrorCode(ErrorCode::PARAMETER_ERROR);
-        napi_throw_error(env, std::to_string(ErrorCode::PARAMETER_ERROR).c_str(), paramErrorMessage);
+        napi_throw_error(env, std::to_string(ErrorCode::PARAMETER_ERROR).c_str(), paramErrorMessage.c_str());
     }
     uint64_t tag = std::accumulate(tags.begin(), tags.end(), 0ull, [](uint64_t a, uint64_t b) { return a | b; });
     std::string file;
@@ -708,7 +757,7 @@ napi_value StartAppTraceCapture(napi_env env, napi_callback_info info)
         return result;
     }
     if (ret == TRACE_INVALID_ARGUMENT) {
-        constexpr auto errorMessage = "Invalid argument";
+        constexpr auto errorMessage = "Parameter error. The value of Param[1] or Param[2] is invalid.";
         apiInvokeRecorder.SetErrorCode(ErrorCode::PARAMETER_ERROR);
         napi_throw_error(env, std::to_string(ErrorCode::PARAMETER_ERROR).c_str(), errorMessage);
         return CreateUndefined(env);
@@ -754,9 +803,10 @@ public:
 protected:
     napi_value InitAsyncTask(napi_env env, napi_callback_info info) override
     {
-        if (!GetTraceParam(env, info, identifier_, bufferSize_, duration_)) {
+        std::string errMsg;
+        if (!GetTraceParam(env, info, identifier_, bufferSize_, duration_, errMsg)) {
             apiInvokeRecorder_.SetErrorCode(ErrorCode::PARAMETER_ERROR);
-            return CreateErrorMessage(env, std::to_string(ErrorCode::PARAMETER_ERROR), "Invalid parameter.");
+            return CreateErrorMessage(env, std::to_string(ErrorCode::PARAMETER_ERROR), errMsg);
         }
         return nullptr;
     }
@@ -969,7 +1019,8 @@ protected:
         napi_get_cb_info(env, info, &argc, &argv, nullptr, nullptr);
         int argInterval = 0;
         if (argc > paramNum || (argc == paramNum && !GetNapiInt32Value(env, argv, argInterval))) {
-            constexpr auto paramErrorMessage = "Invalid argument";
+            std::string paramErrorMessage = (argc > paramNum) ? BuildParamCountError(paramNum, argc)
+                : BuildParamTypeMismatchError(FIRST_POS, "number", env, argv);
             return CreateErrorMessage(env, std::to_string(ErrorCode::PARAMETER_ERROR), paramErrorMessage);
         }
         interval_ = static_cast<uint32_t>(argInterval);
@@ -1025,50 +1076,74 @@ napi_value GetGraphicsMemorySync(napi_env env, napi_callback_info info)
     return CreateUndefined(env);
 }
 
-bool ParseGwpAsanOptions(napi_env env, napi_value value, GwpAsanParams& gwpAsanParams)
+static bool CheckOptionalBoolProperty(napi_env env, napi_value options, const char* name,
+    bool& out, std::string& errMsg)
+{
+    napi_value value = nullptr;
+    if (!GetNapiObjectProperty(env, options, name, value)) {
+        return true; // optional property: absent is legal
+    }
+    if (!GetNapiBoolValue(env, value, out)) {
+        errMsg = BuildPropertyTypeMismatchError(FIRST_POS, name, "boolean", env, value);
+        return false;
+    }
+    return true;
+}
+
+static bool CheckOptionalNumberProperty(napi_env env, napi_value options, const char* name,
+    double& out, std::string& errMsg)
+{
+    napi_value value = nullptr;
+    if (!GetNapiObjectProperty(env, options, name, value)) {
+        return true; // optional property: absent is legal
+    }
+    if (!GetNapiDoubleValue(env, value, out)) {
+        errMsg = BuildPropertyTypeMismatchError(FIRST_POS, name, "number", env, value);
+        return false;
+    }
+    return true;
+}
+
+bool ParseGwpAsanOptions(napi_env env, napi_value value, GwpAsanParams& gwpAsanParams, std::string& errMsg)
 {
     if (!MatchValueType(env, value, napi_object)) {
+        errMsg = BuildParamTypeMismatchError(FIRST_POS, "GwpAsanOptions", env, value);
         HILOG_ERROR(LOG_CORE, "The type of options must be GwpAsanOptions.");
         return false;
     }
 
     //alwaysEnabled?: bool
-    napi_value nAlwaysEnabled = nullptr;
-    if (GetNapiObjectProperty(env, value, "alwaysEnabled", nAlwaysEnabled)) {
-        if (!GetNapiBoolValue(env, nAlwaysEnabled, gwpAsanParams.alwaysEnabled)) {
-            HILOG_ERROR(LOG_CORE, "AlwaysEnabled type must be boolean");
-            return false;
-        }
+    if (!CheckOptionalBoolProperty(env, value, "alwaysEnabled", gwpAsanParams.alwaysEnabled, errMsg)) {
+        HILOG_ERROR(LOG_CORE, "AlwaysEnabled type must be boolean");
+        return false;
     }
 
     //sampleRate?: number
-    napi_value nSampleRate = nullptr;
-    if (GetNapiObjectProperty(env, value, "sampleRate", nSampleRate)) {
-        if (!GetNapiDoubleValue(env, nSampleRate, gwpAsanParams.sampleRate)) {
-            HILOG_ERROR(LOG_CORE, "SampleRate type must be a num");
-            return false;
-        }
+    if (!CheckOptionalNumberProperty(env, value, "sampleRate", gwpAsanParams.sampleRate, errMsg)) {
+        HILOG_ERROR(LOG_CORE, "SampleRate type must be a num");
+        return false;
     }
 
     //maxSimutaneousAllocations?: number
-    napi_value nMaxSimutaneousAllocations = nullptr;
-    if (GetNapiObjectProperty(env, value, "maxSimutaneousAllocations", nMaxSimutaneousAllocations)) {
-        if (!GetNapiDoubleValue(env, nMaxSimutaneousAllocations, gwpAsanParams.maxSimutaneousAllocations)) {
-            HILOG_ERROR(LOG_CORE, "MaxSimutaneousAllocations type must be a num");
-            return false;
-        }
+    if (!CheckOptionalNumberProperty(env, value, "maxSimutaneousAllocations",
+        gwpAsanParams.maxSimutaneousAllocations, errMsg)) {
+        HILOG_ERROR(LOG_CORE, "MaxSimutaneousAllocations type must be a num");
+        return false;
     }
 
     //isRecover?: bool
-    napi_value nisRecover = nullptr;
-    if (GetNapiObjectProperty(env, value, "isRecover", nisRecover)) {
-        if (!GetNapiBoolValue(env, nisRecover, gwpAsanParams.isRecover)) {
-            HILOG_ERROR(LOG_CORE, "isRecover type must be boolean");
-            return false;
-        }
+    if (!CheckOptionalBoolProperty(env, value, "isRecover", gwpAsanParams.isRecover, errMsg)) {
+        HILOG_ERROR(LOG_CORE, "isRecover type must be boolean");
+        return false;
     }
-    if (gwpAsanParams.sampleRate <= 0 || gwpAsanParams.maxSimutaneousAllocations <= 0) {
-        HILOG_ERROR(LOG_CORE, "sampleRate or maxSimutaneousAllocations must be greater than 0");
+    if (gwpAsanParams.sampleRate <= 0) {
+        errMsg = "Parameter error. The value of Param[0].sampleRate must be greater than 0.";
+        HILOG_ERROR(LOG_CORE, "sampleRate must be greater than 0");
+        return false;
+    }
+    if (gwpAsanParams.maxSimutaneousAllocations <= 0) {
+        errMsg = "Parameter error. The value of Param[0].maxSimutaneousAllocations must be greater than 0.";
+        HILOG_ERROR(LOG_CORE, "maxSimutaneousAllocations must be greater than 0");
         return false;
     }
     HILOG_DEBUG(LOG_CORE, "Parse GwpAsanOptions success, alwaysEnabled: %{public}d, sampleRate: %{public}f,"
@@ -1086,23 +1161,24 @@ bool UpdateGwpAsanParams(napi_env env, napi_callback_info info, GwpAsanParams& g
     napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
     switch (argc) {
         case ENABLE_ARGS_TWO_PARAMS:
-            if (!GetNapiInt32Value(env, argv[SECOND_POS], gwpAsanParams.duration) ||
-                gwpAsanParams.duration <= 0) {
-                paramErrorMessage = "Invalid parameter, set duration must be a num.";
+            if (!GetNapiInt32Value(env, argv[SECOND_POS], gwpAsanParams.duration)) {
+                paramErrorMessage = BuildParamTypeMismatchError(SECOND_POS, "number", env, argv[SECOND_POS]);
+                return false;
+            }
+            if (gwpAsanParams.duration <= 0) {
+                paramErrorMessage = "Parameter error. The value of Param[1] must be greater than 0.";
                 return false;
             }
             [[fallthrough]];
         case ENABLE_ARGS_ONE_PARAMS:
-            if (!ParseGwpAsanOptions(env, argv[FIRST_POS], gwpAsanParams)) {
-                paramErrorMessage = "Invalid parameter, parse gwpAsanOptions error.";
+            if (!ParseGwpAsanOptions(env, argv[FIRST_POS], gwpAsanParams, paramErrorMessage)) {
                 return false;
             }
             [[fallthrough]];
         case ENABLE_ARGS_NO_PARAMS:
             return true;
         default: {
-            paramErrorMessage = "Invalid parameter, the number of parameters "
-                "cannot exceed two.";
+            paramErrorMessage = BuildParamCountError(ENABLE_ARGS_TWO_PARAMS, argc);
             return false;
         }
     }
@@ -1169,19 +1245,19 @@ static std::string GetJsRawHeapTrimLevelParam(napi_env env, napi_callback_info i
     napi_get_cb_info(env, info, &argc, &argv, nullptr, nullptr);
     std::string paramErrorMessage;
     if (argc != ENABLE_ARGS_ONE_PARAMS) {
-        paramErrorMessage = "Param type error, wrong number of parameters.";
+        paramErrorMessage = BuildParamCountError(ENABLE_ARGS_ONE_PARAMS, argc);
         HILOG_ERROR(LOG_CORE, "%{public}s", paramErrorMessage.c_str());
         return paramErrorMessage;
     }
     if (!MatchValueType(env, argv, napi_number)) {
-        paramErrorMessage = "Param type error, invalid num.";
+        paramErrorMessage = BuildParamTypeMismatchError(FIRST_POS, "JsRawHeapTrimLevel", env, argv);
         HILOG_ERROR(LOG_CORE, "%{public}s", paramErrorMessage.c_str());
         return paramErrorMessage;
     }
     if (napi_get_value_uint32(env, argv, &level) != napi_ok ||
         level > TRIM_LEVEL_MAX) {
-        paramErrorMessage = "Param type error, invalid an unsigned num or "
-            "exceeding the maximum value: " + std::to_string(TRIM_LEVEL_MAX);
+        paramErrorMessage = "Parameter error. The value of Param[0] must be 0 or " +
+            std::to_string(TRIM_LEVEL_MAX) + ".";
         HILOG_ERROR(LOG_CORE, "%{public}s", paramErrorMessage.c_str());
         return paramErrorMessage;
     }
@@ -1215,17 +1291,17 @@ static std::string GetProcDumpInSharedOOMParam(napi_env env, napi_callback_info 
     napi_get_cb_info(env, info, &argc, &argv, nullptr, nullptr);
     std::string paramErrorMessage;
     if (argc != ENABLE_ARGS_ONE_PARAMS) {
-        paramErrorMessage = "Param type error, wrong num of parammeters.";
+        paramErrorMessage = BuildParamCountError(ENABLE_ARGS_ONE_PARAMS, argc);
         HILOG_ERROR(LOG_CORE, "%{public}s", paramErrorMessage.c_str());
         return paramErrorMessage;
     }
     if (!MatchValueType(env, argv, napi_boolean)) {
-        paramErrorMessage = "Param type error, invalid boolean.";
+        paramErrorMessage = BuildParamTypeMismatchError(FIRST_POS, "boolean", env, argv);
         HILOG_ERROR(LOG_CORE, "%{public}s", paramErrorMessage.c_str());
         return paramErrorMessage;
     }
     if (napi_get_value_bool(env, argv, &enable) != napi_ok) {
-        paramErrorMessage = "Param value error.";
+        paramErrorMessage = "Parameter error. Failed to get the boolean value of Param[0].";
         HILOG_ERROR(LOG_CORE, "%{public}s", paramErrorMessage.c_str());
         return paramErrorMessage;
     }

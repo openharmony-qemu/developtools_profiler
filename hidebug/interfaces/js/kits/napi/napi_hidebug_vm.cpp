@@ -92,8 +92,8 @@ napi_value GetVMRuntimeStat(napi_env env, napi_callback_info info)
 {
     ApiInvokeRecorder apiInvokeRecorder("getVMRuntimeStat");
     std::string param;
-    if (!GetTheOnlyStringParam(env, info, param)) {
-        std::string paramErrorMessage = "Invalid parameter, a string parameter required.";
+    std::string paramErrorMessage;
+    if (!GetTheOnlyStringParam(env, info, param, &paramErrorMessage)) {
         napi_throw_error(env, std::to_string(ErrorCode::PARAMETER_ERROR).c_str(), paramErrorMessage.c_str());
         apiInvokeRecorder.SetErrorCode(ErrorCode::PARAMETER_ERROR);
         return CreateUndefined(env);
@@ -101,8 +101,9 @@ napi_value GetVMRuntimeStat(napi_env env, napi_callback_info info)
     auto vmGCFuncMap = GetVmGcFunctionMap();
     auto target = vmGCFuncMap.find(param);
     if (target == vmGCFuncMap.end()) {
-        std::string paramErrorMessage = "Invalid parameter, unknown property.";
-        napi_throw_error(env, std::to_string(ErrorCode::PARAMETER_ERROR).c_str(), paramErrorMessage.c_str());
+        std::string unknownItemErrorMessage = "Parameter error. The value of Param[0] is not a supported "
+            "runtime statistics item.";
+        napi_throw_error(env, std::to_string(ErrorCode::PARAMETER_ERROR).c_str(), unknownItemErrorMessage.c_str());
         apiInvokeRecorder.SetErrorCode(ErrorCode::PARAMETER_ERROR);
         return CreateUndefined(env);
     }

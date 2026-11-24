@@ -70,10 +70,11 @@ struct DumpJsRawHeapOptions {
     bool isGc = true;
     bool needClean = false;
     bool isProcDump = false;
+    std::string errMsg;
 };
 
 constexpr std::pair<int, const char*> DumpErrCodeMap[] = {
-    {ErrorCode::PARAMETER_ERROR, "Invalid parameter."},
+    {ErrorCode::PARAMETER_ERROR, "Parameter error. The parameter value is invalid."},
     {DumpRawHeapErrors::REPEAT_DUMPING, "It is currently dumping. Please wait until the dumping is completed "
     "before making another call."},
     {DumpRawHeapErrors::FAILED_CREATE_FILE, "Failed to create dump file."},
@@ -260,21 +261,24 @@ bool GetDumpHeapParams(napi_env env, napi_callback_info info, std::string& fileN
     void *data = nullptr;
     napi_get_cb_info(env, info, &argc, argv, &thisVar, &data);
     if (argc < ONE_VALUE_LIMIT || argc > TWO_VALUE_LIMIT) {
-        msg = "Invalid parameter(s), please provide one parameter of type string.";
+        msg = BuildParamCountError(ONE_VALUE_LIMIT, argc);
         HILOG_ERROR(LOG_CORE, "%{public}s param size %{public}zu!", __func__, argc);
         return false;
     }
     constexpr int paramLen = 128;
-    if (argc == ONE_VALUE_LIMIT && !GetNapiStringValue(env, argv[FIRST_PARAM_POS], fileName, paramLen, &msg)) {
+    if (argc == ONE_VALUE_LIMIT && !GetNapiStringValue(env, argv[FIRST_PARAM_POS], fileName, paramLen)) {
+        msg = BuildStringParamError(FIRST_PARAM_POS, env, argv[FIRST_PARAM_POS], paramLen);
         HILOG_ERROR(LOG_CORE, "%{public}s param size %{public}zu!", __func__, argc);
         return false;
     }
     if (argc == TWO_VALUE_LIMIT) {
-        if (!GetNapiStringValue(env, argv[FIRST_PARAM_POS], fileName, paramLen, &msg)) {
+        if (!GetNapiStringValue(env, argv[FIRST_PARAM_POS], fileName, paramLen)) {
+            msg = BuildStringParamError(FIRST_PARAM_POS, env, argv[FIRST_PARAM_POS], paramLen);
             HILOG_ERROR(LOG_CORE, "%{public}s param size %{public}zu!", __func__, argc);
             return false;
         }
-        if (!GetNapiBoolValue(env, argv[SECOND_PARAM_POS], needClean, &msg)) {
+        if (!GetNapiBoolValue(env, argv[SECOND_PARAM_POS], needClean)) {
+            msg = BuildParamTypeMismatchError(SECOND_PARAM_POS, "boolean", env, argv[SECOND_PARAM_POS]);
             HILOG_ERROR(LOG_CORE, "%{public}s param size %{public}zu!", __func__, argc);
             return false;
         }
@@ -313,20 +317,24 @@ int32_t GetDumpJsRawHeapParams(napi_env env, napi_callback_info info, DumpJsRawH
         return DumpRawHeapErrors::REPEAT_DUMPING;
     }
     if (options.argc > THREE_VALUE_LIMIT) {
+        options.errMsg = BuildParamCountError(THREE_VALUE_LIMIT, options.argc);
         HILOG_ERROR(LOG_CORE, "%{public}s param size %{public}zu!", __func__, options.argc);
         return ErrorCode::PARAMETER_ERROR;
     }
     if (options.argc >= ONE_VALUE_LIMIT && !GetNapiBoolValue(env, argv[FIRST_PARAM_POS], options.isGc)) {
+        options.errMsg = BuildParamTypeMismatchError(FIRST_PARAM_POS, "boolean", env, argv[FIRST_PARAM_POS]);
         HILOG_ERROR(LOG_CORE, "%{public}s param size %{public}zu, require first param of type bool!",
             __func__, options.argc);
         return ErrorCode::PARAMETER_ERROR;
     }
     if (options.argc >= TWO_VALUE_LIMIT && !GetNapiBoolValue(env, argv[SECOND_PARAM_POS], options.needClean)) {
+        options.errMsg = BuildParamTypeMismatchError(SECOND_PARAM_POS, "boolean", env, argv[SECOND_PARAM_POS]);
         HILOG_ERROR(LOG_CORE, "%{public}s param size %{public}zu, require second param of type bool!",
             __func__, options.argc);
         return ErrorCode::PARAMETER_ERROR;
     }
     if (options.argc >= THREE_VALUE_LIMIT && !GetNapiBoolValue(env, argv[THIRD_PARAM_POS], options.isProcDump)) {
+        options.errMsg = BuildParamTypeMismatchError(THIRD_PARAM_POS, "boolean", env, argv[THIRD_PARAM_POS]);
         HILOG_ERROR(LOG_CORE, "%{public}s param size %{public}zu, require third param of type bool!",
             __func__, options.argc);
         return ErrorCode::PARAMETER_ERROR;
@@ -438,7 +446,7 @@ void ResolveDumpJsRawHeapData(napi_env env, napi_deferred deferred, const std::s
     if (result == nullptr) {
         HILOG_ERROR(LOG_CORE, "Failed to create result for JS promise");
         napi_reject_deferred(env, deferred, CreateErrorMessage(env, std::to_string(ErrorCode::PARAMETER_ERROR).c_str(),
-            "failed to create result for JS promise"));
+            "Parameter error. Failed to create the result for the JS promise."));
         return;
     }
 
@@ -459,7 +467,12 @@ napi_value DumpJsRawHeapData(napi_env env, napi_callback_info info)
     }
     DumpJsRawHeapOptions options;
     int32_t errCode = GetDumpJsRawHeapParams(env, info, options);
-    napi_value err = ResolveErrorCode(env, errCode);
+    napi_value err = nullptr;
+    if (errCode == ErrorCode::PARAMETER_ERROR) {
+        err = CreateErrorMessage(env, std::to_string(errCode), options.errMsg);
+    } else {
+        err = ResolveErrorCode(env, errCode);
+    }
     if (err != nullptr) {
         g_dumpingCount.fetch_sub(1);
         apiInvokeRecorder->SetErrorCode(errCode);

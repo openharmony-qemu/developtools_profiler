@@ -78,14 +78,14 @@ constexpr auto EMULATOR_UNSUPPORTED_MSG = "The capability is not supported on th
 #endif
 
 constexpr std::pair<TraceErrorCode, const char*> TraceErrorCodeMap[] = {
-    {TraceErrorCode::TRACE_INVALID_ARGUMENT, "Invalid parameter."},
+    {TraceErrorCode::TRACE_INVALID_ARGUMENT, "Parameter error. The parameter value is invalid."},
     {TraceErrorCode::TRACE_ABNORMAL, "Remote service exception."},
     {TraceErrorCode::TRACE_STORAGE_LIMIT, "Trace storage limit reached."},
     {TraceErrorCode::RESOURCE_UNAVAILABLE, "Resource unavailable."},
 };
 
 constexpr std::pair<int, const char*> DumpRawHeapErrCodeMap[] = {
-    {ErrorCode::PARAMETER_ERROR, "Invalid parameter."},
+    {ErrorCode::PARAMETER_ERROR, "Parameter error. The parameter value is invalid."},
     {DumpRawHeapErrors::REPEAT_DUMPING, "It is currently dumping. Please wait until the dumping is completed "
     "before making another call."},
     {DumpRawHeapErrors::FAILED_CREATE_FILE, "Failed to create dump file."},
@@ -141,20 +141,24 @@ bool GetDumpParam(ani_env *env, ani_array argsAni, std::vector<std::u16string> &
 {
     ani_size arraySize = 0;
     if (env->Array_GetLength(argsAni, &arraySize) != ANI_OK) {
-        if (errMsg != nullptr) { *errMsg = "Invalid parameter, get input args size failed."; }
+        if (errMsg != nullptr) { *errMsg = "Parameter error. Failed to get the size of Param[2]."; }
         HILOG_ERROR(LOG_CORE, "Get input args size failed.");
         return false;
     }
     for (ani_size i = 0; i < arraySize; i++) {
         ani_ref aniValue = nullptr;
         if (env->Object_CallMethodByName_Ref(argsAni, "$_get", "i:Y", &aniValue, i) != ANI_OK) {
-            if (errMsg != nullptr) { *errMsg = "Invalid parameter, get input args element failed."; }
+            if (errMsg != nullptr) {
+                *errMsg = "Parameter error. The elements of Param[2] must be of string type.";
+            }
             HILOG_ERROR(LOG_CORE, "get_element -> Get input args failed.");
             return false;
         }
         std::string strValue;
         if (AniUtil::ParseAniString(env, static_cast<ani_string>(aniValue), strValue) != ANI_OK) {
-            if (errMsg != nullptr) { *errMsg = "Invalid parameter, parse input args string failed."; }
+            if (errMsg != nullptr) {
+                *errMsg = "Parameter error. The elements of Param[2] must be of string type.";
+            }
             HILOG_ERROR(LOG_CORE, "get_value -> Get input args failed.");
             return false;
         }
@@ -168,12 +172,15 @@ bool GetTraceParam(ani_env *env, ani_array tagsAni, std::vector<uint64_t> &tags,
 {
     ani_size arraySize = 0;
     if (env->Array_GetLength(static_cast<ani_array>(tagsAni), &arraySize) != ANI_OK) {
-        if (errMsg != nullptr) { *errMsg = "Invalid parameter, get input tags size failed."; }
+        if (errMsg != nullptr) { *errMsg = "Parameter error. Failed to get the size of Param[0]."; }
         HILOG_ERROR(LOG_CORE, "Get input tags size failed.");
         return false;
     }
     if (arraySize > static_cast<ani_size>(MAX_TAGS_ARRAY_LENGTH)) {
-        if (errMsg != nullptr) { *errMsg = "Invalid parameter, the length of tags array exceeds the limit."; }
+        if (errMsg != nullptr) {
+            *errMsg = "Parameter error. The length of Param[0] must not exceed " +
+                std::to_string(MAX_TAGS_ARRAY_LENGTH) + ".";
+        }
         HILOG_ERROR(LOG_CORE, "The length of tags array exceeds the limit.");
         return false;
     }
@@ -181,7 +188,7 @@ bool GetTraceParam(ani_env *env, ani_array tagsAni, std::vector<uint64_t> &tags,
     ani_method toLong {};
     ani_status status = env->FindClass("std.core.Long", &longClass);
     if (status != ANI_OK) {
-        if (errMsg != nullptr) { *errMsg = "Invalid parameter, find class std.core.Long failed."; }
+        if (errMsg != nullptr) { *errMsg = "Parameter error. Failed to parse the elements of Param[0]."; }
         HILOG_ERROR(LOG_CORE, "Get input tags value failed.");
         return false;
     }
@@ -191,13 +198,17 @@ bool GetTraceParam(ani_env *env, ani_array tagsAni, std::vector<uint64_t> &tags,
         ani_long longValue {};
         status = env->Array_Get(tagsAni, i, &longRef);
         if (status != ANI_OK) {
-            if (errMsg != nullptr) { *errMsg = "Invalid parameter, get tags array element failed."; }
+            if (errMsg != nullptr) {
+                *errMsg = "Parameter error. The elements of Param[0] must be of long type.";
+            }
             HILOG_ERROR(LOG_CORE, "Array_Get failed, status: %{public}d", status);
             return false;
         }
         status = env->Object_CallMethod_Long(static_cast<ani_object>(longRef), toLong, &longValue);
         if (status != ANI_OK) {
-            if (errMsg != nullptr) { *errMsg = "Invalid parameter, invoke toLong failed."; }
+            if (errMsg != nullptr) {
+                *errMsg = "Parameter error. The elements of Param[0] must be of long type.";
+            }
             HILOG_ERROR(LOG_CORE, "Invoke toLong, status: %{public}d", status);
             return false;
         }
@@ -210,7 +221,7 @@ bool GetRequestTraceParam(ani_env *env, ani_string identifierAni, ani_int buffer
     RequestTraceParam &param)
 {
     if (AniUtil::ParseAniString(env, identifierAni, param.identifier) != ANI_OK) {
-        param.errMsg = "Invalid parameter, get input identifier failed.";
+        param.errMsg = "Parameter error. Failed to parse Param[0].identifier.";
         HILOG_ERROR(LOG_CORE, "Get input identifier failed.");
         return false;
     }
@@ -423,7 +434,7 @@ ani_string StartAppTraceCapture(ani_env *env,
     std::string errMsg;
     bool paramOk = false;
     if (AniUtil::ParseAniEnum(env, flagAni, traceFlag) != ANI_OK) {
-        errMsg = "Invalid parameter, parse trace flag failed.";
+        errMsg = "Parameter error. Failed to parse the value of Param[1].";
     } else if (!GetTraceParam(env, tagsAni, tags, &errMsg)) {
         HILOG_ERROR(LOG_CORE, "%{public}s", errMsg.c_str());
     } else {
@@ -442,7 +453,7 @@ ani_string StartAppTraceCapture(ani_env *env,
         return result;
     }
     if (ret == TRACE_INVALID_ARGUMENT) {
-        std::string errorMessage = "Invalid argument";
+        std::string errorMessage = "Parameter error. The value of Param[1] or Param[2] is invalid.";
         apiInvokeRecorder.SetErrorCode(ErrorCode::PARAMETER_ERROR);
         AniUtil::ThrowErrorMessage(env, errorMessage, ErrorCode::PARAMETER_ERROR);
     }
@@ -570,14 +581,17 @@ ani_object GetGraphicsMemoryAdapter(ani_env *env, ani_int interval)
 bool GetTheOnlyStringParam(ani_env *env, ani_string filenameAni, std::string &fileName, std::string* errMsg)
 {
     if (AniUtil::ParseAniString(env, filenameAni, fileName) != ANI_OK) {
-        if (errMsg != nullptr) { *errMsg = "Invalid parameter, failed to parse ani_string filename."; }
+        if (errMsg != nullptr) { *errMsg = "Parameter error. Failed to parse Param[0]."; }
         HILOG_ERROR(LOG_CORE, "Failed to parse ani_string filename");
         return false;
     }
     size_t bufLen = fileName.size();
     const int bufMax = 128;
     if (bufLen > bufMax || bufLen == 0) {
-        if (errMsg != nullptr) { *errMsg = "Invalid parameter, input filename param length is illegal."; }
+        if (errMsg != nullptr) {
+            *errMsg = "Parameter error. The length of Param[0] must be greater than 0 and not exceed " +
+                std::to_string(bufMax) + ".";
+        }
         HILOG_ERROR(LOG_CORE, "input filename param length is illegal.");
         return false;
     }
@@ -743,7 +757,8 @@ ani_long GetVMRuntimeStat(ani_env *env, ani_string itemAni)
     auto vmGcMap = GetVmGcMap();
     auto target = vmGcMap.find(param);
     if (target == vmGcMap.end()) {
-        std::string paramErrorMessage = "Invalid parameter, unknown property.";
+        std::string paramErrorMessage = "Parameter error. The value of Param[0] is not a supported "
+            "runtime statistics item.";
         AniUtil::ThrowErrorMessage(env, paramErrorMessage, ErrorCode::PARAMETER_ERROR);
         apiInvokeRecorder.SetErrorCode(ErrorCode::PARAMETER_ERROR);
         return 0;
@@ -751,27 +766,37 @@ ani_long GetVMRuntimeStat(ani_env *env, ani_string itemAni)
     return static_cast<ani_long>((target->second)(AniUtil::GetAniVm(env)));
 }
 
-bool ParseGwpAsanOptions(ani_env *env, ani_object optionsObj, GwpAsanParams& gwpAsanParams)
+bool ParseGwpAsanOptions(ani_env *env, ani_object optionsObj, GwpAsanParams& gwpAsanParams, std::string& errMsg)
 {
     if (!AniUtil::ParseBoolProperty(env, optionsObj, "alwaysEnabled", gwpAsanParams.alwaysEnabled)) {
+        errMsg = "Parameter error. The property Param[0].alwaysEnabled must be of boolean type.";
         return false;
     }
 
     if (!AniUtil::ParseBoolProperty(env, optionsObj, "isRecover", gwpAsanParams.isRecover)) {
+        errMsg = "Parameter error. The property Param[0].isRecover must be of boolean type.";
         return false;
     }
 
     if (!AniUtil::ParseIntProperty(env, optionsObj, "sampleRate", gwpAsanParams.sampleRate)) {
+        errMsg = "Parameter error. The property Param[0].sampleRate must be of int type.";
         return false;
     }
 
     if (!AniUtil::ParseIntProperty(env, optionsObj, "maxSimutaneousAllocations",
         gwpAsanParams.maxSimutaneousAllocations)) {
+        errMsg = "Parameter error. The property Param[0].maxSimutaneousAllocations must be of int type.";
         return false;
     }
 
-    if (gwpAsanParams.sampleRate <= 0 || gwpAsanParams.maxSimutaneousAllocations <= 0) {
-        HILOG_ERROR(LOG_CORE, "sampleRate or maxSimutaneousAllocations must be greater than 0");
+    if (gwpAsanParams.sampleRate <= 0) {
+        errMsg = "Parameter error. The value of Param[0].sampleRate must be greater than 0.";
+        HILOG_ERROR(LOG_CORE, "sampleRate must be greater than 0");
+        return false;
+    }
+    if (gwpAsanParams.maxSimutaneousAllocations <= 0) {
+        errMsg = "Parameter error. The value of Param[0].maxSimutaneousAllocations must be greater than 0.";
+        HILOG_ERROR(LOG_CORE, "maxSimutaneousAllocations must be greater than 0");
         return false;
     }
 
@@ -791,7 +816,7 @@ bool UpdateGwpAsanParams(ani_env *env, ani_object optionsObj, ani_object duratio
         ani_int durationAni;
         env->Object_CallMethodByName_Int(durationObj, "toInt", ":i", &durationAni);
         if (durationAni <= 0) {
-            paramErrorMessage = "Invalid parameter, duration must be greater than 0.";
+            paramErrorMessage = "Parameter error. The value of Param[1] must be greater than 0.";
             return false;
         }
         gwpAsanParams.duration = static_cast<int32_t>(durationAni);
@@ -799,8 +824,7 @@ bool UpdateGwpAsanParams(ani_env *env, ani_object optionsObj, ani_object duratio
 
     env->Reference_IsUndefined(optionsObj, &isUndefined);
     if (isUndefined == ANI_FALSE) {
-        if (!ParseGwpAsanOptions(env, optionsObj, gwpAsanParams)) {
-            paramErrorMessage = "Invalid parameter, parse gwpAsanOptions error.";
+        if (!ParseGwpAsanOptions(env, optionsObj, gwpAsanParams, paramErrorMessage)) {
             return false;
         }
     }
@@ -1405,7 +1429,8 @@ void SetJsRawHeapTrimLevelAdapter([[maybe_unused]] ani_env *env, ani_int level)
     ApiInvokeRecorder apiInvokeRecorder("setJsRawHeapTrimLevel");
     if (level < 0 || level > 1) {
         apiInvokeRecorder.SetErrorCode(ErrorCode::PARAMETER_ERROR);
-        AniUtil::ThrowErrorMessage(env, "Param type error, invalid level.", ErrorCode::PARAMETER_ERROR);
+        AniUtil::ThrowErrorMessage(env, "Parameter error. The value of Param[0] must be 0 or 1.",
+            ErrorCode::PARAMETER_ERROR);
         return;
     }
     panda::DFXJSNApi::SetJsRawHeapCropLevel(static_cast<panda::CropLevel>(level));
