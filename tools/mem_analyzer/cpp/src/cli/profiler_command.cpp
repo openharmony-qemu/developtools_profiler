@@ -81,6 +81,8 @@ public:
         profOpt.sourcemapDir = opt_.sourcemapDir;
         profOpt.nameObfuscation = opt_.nameCacheDir;
         profOpt.soDir = opt_.soDir;
+        profOpt.verbose = g.verbose;
+        profOpt.keepTemp = g.keepTemp;
         // 仅在显式传了 --device 时才下发 key：区分“未传”（由门禁按设备数自动判定）
         // 与“显式传空串”（--device ""，属参数错误，须报错）。
         if (opt_.connectKeyProvided) {

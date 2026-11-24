@@ -942,6 +942,59 @@ def suite_option_combo_tests(exe: Path, bundle: str, duration: int,
         verify_output=verifier,
         note=f"-t {min_dur} 最小采集时长（避免 -t 1 竞态导致 CreateSession 失败）"))
 
+    # 7. --debug -o 组合：验证 --verbose 和 --keep-temp 透传给派发的分析子命令。
+    #    --debug 由 main.cpp 展开为 --verbose + --keep-temp，AppendReportOptions
+    #    追加时两者相邻（"--verbose --keep-temp"）。profiler 在 --verbose 时通过
+    #    Logd 输出 "Generating report: <cmd>"，其中 cmd 是完整的派发命令行。
+    #    透传成功时该行会带 "--verbose --keep-temp"。
+    out_dir = out_base / "combo_debug_report"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tests.append(TestCase(
+        name="--debug -o forwarded to report subcommand",
+        suite="combo",
+        cmd=[str(exe), "profiler", "-c", "nativeheap", "-t", str(short_dur),
+             "--debug", "-o", "-d", str(out_dir), bundle],
+        expect_exit_zero=True,
+        timeout=short_dur + 120,
+        out_dir=out_dir,
+        expect_stderr_contains="--verbose --keep-temp",
+        verify_output=lambda d: _verify_html_report(d),
+        note="--debug -o 组合：验证 --verbose 和 --keep-temp 透传给 trace 分析子命令"))
+
+    # 8. --verbose -o 组合（不带 --keep-temp）：单独验证 --verbose 透传。
+    #    profiler 在 --verbose 时通过 Logd 输出 "Generating report: <cmd>"，
+    #    透传成功时该行会带 --verbose。
+    out_dir = out_base / "combo_verbose_report"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tests.append(TestCase(
+        name="--verbose -o forwarded to report subcommand",
+        suite="combo",
+        cmd=[str(exe), "profiler", "-c", "nativeheap", "-t", str(short_dur),
+             "--verbose", "-o", "-d", str(out_dir), bundle],
+        expect_exit_zero=True,
+        timeout=short_dur + 120,
+        out_dir=out_dir,
+        expect_stderr_contains="--verbose",
+        verify_output=lambda d: _verify_html_report(d),
+        note="--verbose -o 组合：单独验证 --verbose 透传给 trace 分析子命令"))
+
+    # 9. --verbose --keep-temp -o 组合：单独验证 --keep-temp 透传。
+    #    需同时传 --verbose 以启用 Logd 输出，否则无法从 stderr 看到派发命令行。
+    #    透传成功时 "Generating report: <cmd>" 行会带 --keep-temp。
+    out_dir = out_base / "combo_keep_temp_report"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tests.append(TestCase(
+        name="--keep-temp forwarded to report subcommand",
+        suite="combo",
+        cmd=[str(exe), "profiler", "-c", "nativeheap", "-t", str(short_dur),
+             "--verbose", "--keep-temp", "-o", "-d", str(out_dir), bundle],
+        expect_exit_zero=True,
+        timeout=short_dur + 120,
+        out_dir=out_dir,
+        expect_stderr_contains="--keep-temp",
+        verify_output=lambda d: _verify_html_report(d),
+        note="--verbose --keep-temp -o 组合：单独验证 --keep-temp 透传给 trace 分析子命令"))
+
     return tests
 
 
