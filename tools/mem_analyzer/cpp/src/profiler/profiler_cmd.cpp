@@ -1182,6 +1182,12 @@ static void GenerateComparisonReport(const std::vector<std::string>& snapshotFil
     if (!opt.nameObfuscation.empty()) {
         cmd += " --namecache " + proc::ShellQuote(opt.nameObfuscation);
     }
+    if (opt.verbose) {
+        cmd += " --verbose";
+    }
+    if (opt.keepTemp) {
+        cmd += " --keep-temp";
+    }
 
     log::Logd("Command: ", cmd);
     int rc = RunCommandStreaming(cmd + " 2>&1");
@@ -1339,6 +1345,14 @@ static void AppendReportOptions(std::string& cmd, const ProfilerCliOptions& opt,
     // native .so 符号反解只对 trace/tshandle 分析有意义（jsleak 走 ArkTS 反混淆）
     if (!opt.soDir.empty() && (subcmd == "trace" || subcmd == "tshandle")) {
         cmd += " --so-dir " + proc::ShellQuote(opt.soDir);
+    }
+    // 透传诊断选项：让 -o 派发的分析子命令继承用户的日志级别和临时目录保留策略。
+    // --debug 已由 main.cpp 展开为 verbose + keepTemp，无需单独透传。
+    if (opt.verbose) {
+        cmd += " --verbose";
+    }
+    if (opt.keepTemp) {
+        cmd += " --keep-temp";
     }
 }
 

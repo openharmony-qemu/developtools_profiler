@@ -420,7 +420,8 @@ std::string DetectPermissionError(const std::string& output)
 std::string ExportProcessFile(const std::string& pid, const std::string& outputDir, const std::string& prefix,
     std::string* permissionError = nullptr)
 {
-    const std::string deviceCmd = (prefix == "fds") ? ("lsof -p " + proc::ShellQuoteDevice(pid)) :
+    const bool isFds = (prefix == "fds");
+    const std::string deviceCmd = isFds ? ("lsof -p " + proc::ShellQuoteDevice(pid)) :
         ("hidumper --mem-smaps " + proc::ShellQuoteDevice(pid));
     // Timeout so a stalled device query cannot leave the export thread (and
     // thus the join at stop time) blocked forever.
@@ -431,11 +432,12 @@ std::string ExportProcessFile(const std::string& pid, const std::string& outputD
     if (!cap.spawned || cap.output.empty()) {
         return "";
     }
-    // Permission probe: on a non-root phone, hidumper refuses to export memory
-    // info for release-signed (non-tunable) apps and prints a permission
-    // failure. Carry the result back to the caller so the capture aborts
-    // right at the start instead of running the full duration.
-    if (permissionError) {
+    // Permission probe: only for hidumper --mem-smaps (release-signed app
+    // detection). lsof -p on a non-root device routinely prints
+    // "Permission denied" for individual fds owned by other processes; that
+    // is normal non-root behaviour, NOT a release-signed-app failure, and
+    // must not abort the capture.
+    if (permissionError && !isFds) {
         *permissionError = DetectPermissionError(cap.output);
     }
     const std::string localPath = PathToUtf8(

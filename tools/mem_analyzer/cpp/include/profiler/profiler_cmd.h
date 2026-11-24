@@ -46,6 +46,13 @@ struct ProfilerCliOptions {
     std::string soDir;              // --so-dir native .so symbol directory (trace/tshandle only)
     std::string connectKey;         // --device value: device serial number
     bool connectKeyProvided = false;   // whether --device was given explicitly
+
+    // Diagnostics: forwarded to the dispatched analysis subcommand (trace /
+    // tshandle / jsleak) so -o reports inherit the user's verbosity and
+    // temp-directory retention. --debug is already expanded by main.cpp
+    // into verbose + keepTemp, so no separate field is needed.
+    bool verbose = false;           // --verbose
+    bool keepTemp = false;          // --keep-temp
 };
 
 // Run the profiler subcommand with already-parsed options. Performs
