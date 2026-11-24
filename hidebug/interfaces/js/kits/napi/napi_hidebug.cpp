@@ -307,9 +307,9 @@ napi_value StartJsCpuProfiling(napi_env env, napi_callback_info info)
 {
     ApiInvokeRecorder apiInvokeRecorder("startJsCpuProfiling");
     std::string fileName;
-    std::string paramErrorMessage;
-    if (!GetTheOnlyStringParam(env, info, fileName, &paramErrorMessage)) {
+    if (!GetTheOnlyStringParam(env, info, fileName)) {
         apiInvokeRecorder.SetErrorCode(ErrorCode::PARAMETER_ERROR);
+        std::string paramErrorMessage = "Invalid parameter, require a string parameter.";
         napi_throw_error(env, std::to_string(ErrorCode::PARAMETER_ERROR).c_str(), paramErrorMessage.c_str());
         return CreateUndefined(env);
     }

@@ -103,12 +103,12 @@ bool GetNapiDoubleValue(napi_env env, napi_value value, double& ret)
 bool GetNapiBoolValue(napi_env env, napi_value value, bool& ret, std::string* errMsg)
 {
     if (!MatchValueType(env, value, napi_boolean)) {
-        if (errMsg != nullptr) { *errMsg = "Invalid parameter, type error, should be bool type."; }
+        if (errMsg != nullptr) { *errMsg = "Parameter error. The parameter must be of boolean type."; }
         HILOG_ERROR(LOG_CORE, "Type error, should be bool type.");
         return false;
     }
     if (napi_get_value_bool(env, value, &ret) != napi_ok) {
-        if (errMsg != nullptr) { *errMsg = "Invalid parameter, get input bool value failed."; }
+        if (errMsg != nullptr) { *errMsg = "Parameter error. Failed to get the input boolean value."; }
         HILOG_ERROR(LOG_CORE, "Get input bool value failed.");
         return false;
     }
@@ -118,19 +118,19 @@ bool GetNapiBoolValue(napi_env env, napi_value value, bool& ret, std::string* er
 bool GetNapiStringValue(napi_env env, napi_value value, std::string& ret, size_t maxSize, std::string* errMsg)
 {
     if (!MatchValueType(env, value, napi_string)) {
-        if (errMsg != nullptr) { *errMsg = "Invalid parameter, type error, should be string type."; }
+        if (errMsg != nullptr) { *errMsg = "Parameter error. The parameter must be of string type."; }
         HILOG_ERROR(LOG_CORE, "Type error, should be string type.");
         return false;
     }
     size_t bufLen = 0;
     napi_status status = napi_get_value_string_utf8(env, value, nullptr, 0, &bufLen);
     if (status != napi_ok) {
-        if (errMsg != nullptr) { *errMsg = "Invalid parameter, get input string param length failed."; }
+        if (errMsg != nullptr) { *errMsg = "Parameter error. Failed to get the length of the input string parameter."; }
         HILOG_ERROR(LOG_CORE, "Get input string param length failed.");
         return false;
     }
     if (maxSize > 0 && (bufLen > maxSize || bufLen == 0)) {
-        if (errMsg != nullptr) { *errMsg = "Invalid parameter, input string param length is illegal."; }
+        if (errMsg != nullptr) { *errMsg = "Parameter error. The length of the input string parameter is illegal."; }
         HILOG_ERROR(LOG_CORE, "Input string param length is illegal.");
         return false;
     }

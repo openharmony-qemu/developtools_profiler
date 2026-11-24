@@ -101,8 +101,7 @@ napi_value GetVMRuntimeStat(napi_env env, napi_callback_info info)
     auto vmGCFuncMap = GetVmGcFunctionMap();
     auto target = vmGCFuncMap.find(param);
     if (target == vmGCFuncMap.end()) {
-        std::string unknownItemErrorMessage = "Parameter error. The value of Param[0] is not a supported "
-            "runtime statistics item.";
+        std::string unknownItemErrorMessage = "Invalid parameter, unknown property.";
         napi_throw_error(env, std::to_string(ErrorCode::PARAMETER_ERROR).c_str(), unknownItemErrorMessage.c_str());
         apiInvokeRecorder.SetErrorCode(ErrorCode::PARAMETER_ERROR);
         return CreateUndefined(env);

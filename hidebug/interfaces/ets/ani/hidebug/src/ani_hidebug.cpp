@@ -757,8 +757,7 @@ ani_long GetVMRuntimeStat(ani_env *env, ani_string itemAni)
     auto vmGcMap = GetVmGcMap();
     auto target = vmGcMap.find(param);
     if (target == vmGcMap.end()) {
-        std::string paramErrorMessage = "Parameter error. The value of Param[0] is not a supported "
-            "runtime statistics item.";
+        std::string paramErrorMessage = "Invalid parameter, unknown property.";
         AniUtil::ThrowErrorMessage(env, paramErrorMessage, ErrorCode::PARAMETER_ERROR);
         apiInvokeRecorder.SetErrorCode(ErrorCode::PARAMETER_ERROR);
         return 0;
