@@ -29,7 +29,6 @@ const int PIECE_HEAD_LEN = 4;
 constexpr uint32_t INVALID_LENGTH = (uint32_t)-1;
 constexpr uint32_t TIMEOUT_SEC = 1;
 const int WAIT_RELEASE_TIMEOUT_US = 10;
-static std::atomic<int> g_timeCount = 0;
 #ifndef PAGE_SIZE
 constexpr uint32_t PAGE_SIZE = 4096;
 #endif
@@ -176,7 +175,6 @@ bool ShareMemoryBlock::ReleaseBlock()
         memoryPoint_ = nullptr;
         memorySize_ = 0;
     }
-    g_timeCount = 0;
     if (fileDescriptor_ >= 0) {
         fdsan_close_with_tag(fileDescriptor_, PROFILER_FD_TAG);
         fileDescriptor_ = -1;
@@ -317,22 +315,22 @@ bool ShareMemoryBlock::PutRawSync(const int8_t* data, uint32_t size, const std::
     }
     pthread_mutex_lock(&header_->info.mutex_);
     int8_t* rawMemory = GetRawMemory(size);
+    int timeCount = 0;
     if (rawMemory == nullptr) {
         while (true) {
             if (rawMemory == nullptr) {
-                if ((callback && callback()) || (g_timeCount > waitTime_)) {
-                    HILOG_BASE_ERROR(LOG_CORE, "PutRawSync exit with g_timeCount %{public}d", g_timeCount.load());
+                if ((callback && callback()) || (timeCount > waitTime_)) {
+                    HILOG_BASE_ERROR(LOG_CORE, "PutRawSync exit with timeCount %{public}d", timeCount);
                     pthread_mutex_unlock(&header_->info.mutex_);
                     return false;
                 }
                 pthread_mutex_unlock(&header_->info.mutex_);
                 usleep(WAIT_RELEASE_TIMEOUT_US);
-                g_timeCount += WAIT_RELEASE_TIMEOUT_US;
+                timeCount += WAIT_RELEASE_TIMEOUT_US;
                 pthread_mutex_lock(&header_->info.mutex_);
                 rawMemory = GetRawMemory(size);
                 continue;
             }
-            g_timeCount = 0;
             break;
         }
     }
@@ -678,23 +676,23 @@ bool ShareMemoryBlock::PutWithPayloadSync(const int8_t* header, uint32_t headerS
     }
     pthread_mutex_lock(&header_->info.mutex_);
     int8_t* rawMemory = GetFreeMemory(headerSize + payloadSize);
+    int timeCount = 0;
     if (rawMemory == nullptr) {
         while (true) {
             if (rawMemory == nullptr) {
-                if ((callback && callback()) || (g_timeCount > waitTime_)) {
-                    HILOG_BASE_ERROR(LOG_CORE, "PutWithPayloadSync exit with g_timeCount %{public}d",
-                        g_timeCount.load());
+                if ((callback && callback()) || (timeCount > waitTime_)) {
+                    HILOG_BASE_ERROR(LOG_CORE, "PutWithPayloadSync exit with timeCount %{public}d",
+                        timeCount);
                     pthread_mutex_unlock(&header_->info.mutex_);
                     return false;
                 }
                 pthread_mutex_unlock(&header_->info.mutex_);
                 usleep(WAIT_RELEASE_TIMEOUT_US);
-                g_timeCount += WAIT_RELEASE_TIMEOUT_US;
+                timeCount += WAIT_RELEASE_TIMEOUT_US;
                 pthread_mutex_lock(&header_->info.mutex_);
                 rawMemory = GetFreeMemory(headerSize + payloadSize);
                 continue;
             }
-            g_timeCount = 0;
             break;
         }
     }
@@ -727,23 +725,23 @@ bool ShareMemoryBlock::PutWithExtraDataSync(const int8_t* header, uint32_t heade
     uint32_t totalSize = headerSize + payloadSize + firstExtraSize + secondExtraSize;
     pthread_mutex_lock(&header_->info.mutex_);
     int8_t* rawMemory = GetFreeMemory(totalSize);
+    int timeCount = 0;
     if (rawMemory == nullptr) {
         while (true) {
             if (rawMemory == nullptr) {
-                if ((callback && callback()) || (g_timeCount > waitTime_)) {
-                    HILOG_BASE_ERROR(LOG_CORE, "PutWithPayloadSync exit with g_timeCount %{public}d",
-                        g_timeCount.load());
+                if ((callback && callback()) || (timeCount > waitTime_)) {
+                    HILOG_BASE_ERROR(LOG_CORE, "PutWithExtraDataSync exit with timeCount %{public}d",
+                        timeCount);
                     pthread_mutex_unlock(&header_->info.mutex_);
                     return false;
                 }
                 pthread_mutex_unlock(&header_->info.mutex_);
                 usleep(WAIT_RELEASE_TIMEOUT_US);
-                g_timeCount += WAIT_RELEASE_TIMEOUT_US;
+                timeCount += WAIT_RELEASE_TIMEOUT_US;
                 pthread_mutex_lock(&header_->info.mutex_);
                 rawMemory = GetFreeMemory(totalSize);
                 continue;
             }
-            g_timeCount = 0;
             break;
         }
     }

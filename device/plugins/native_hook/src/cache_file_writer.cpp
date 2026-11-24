@@ -277,7 +277,7 @@ bool CacheFileWriter::FlushEndedCacheFile()
         return NotifyStopEvent();
     }
     UpdateDataSizeHeader();
-    if (msync(mmapAddr_, mmapSize_, MS_SYNC) != 0) {
+    if (msync(mmapAddr_, mmapSize_, MS_ASYNC) != 0) {
         return false;
     }
     UnmapMemory();
@@ -351,7 +351,7 @@ bool CacheFileWriter::FlushMemoryCacheToFile()
         return FlushEndedCacheFile();
     }
     UpdateDataSizeHeader();
-    if (msync(mmapAddr_, mmapSize_, MS_SYNC) != 0) {
+    if (msync(mmapAddr_, mmapSize_, MS_ASYNC) != 0) {
         return false;
     }
     UnmapMemory();
@@ -367,7 +367,7 @@ bool CacheFileWriter::Flush()
     if (mmapAddr_ == nullptr || writeOffset_ <= DATA_SIZE_HEADER_LEN) {
         return true;
     }
-    if (msync(mmapAddr_, mmapSize_, MS_SYNC) != 0) {
+    if (msync(mmapAddr_, mmapSize_, MS_ASYNC) != 0) {
         return false;
     }
     return true;
