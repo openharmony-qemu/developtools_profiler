@@ -1107,10 +1107,10 @@ bool StackPreprocess::ResolveDmaSize(HookRecordPtr& hookRecord)
     if (!IsDmaUsingRecord(hookRecord)) {
         return true;
     }
-    auto rawData = hookRecord->GetRawStack();
-    if (rawData->stackContext->mallocSize != 0) {
+    if (hookConfig_.full_analysis_enable()) {
         return true;
     }
+    auto rawData = hookRecord->GetRawStack();
     uint32_t pid = rawData->stackContext->pid;
     uint32_t fd = GetDmaFd(reinterpret_cast<uint64_t>(rawData->stackContext->addr));
     size_t resolvedSize = 0;
