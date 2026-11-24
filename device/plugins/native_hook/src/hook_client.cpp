@@ -90,7 +90,10 @@ std::shared_ptr<AddressHandler> g_midPartHandler = nullptr;
 
 static ArkTsHookFn ResolveArkTsHookDlopen(const char* name)
 {
-    void* handle = dlopen("libark_jsruntime.so", RTLD_LAZY | RTLD_NOLOAD);
+    void* handle = dlopen("libark_jsruntime_dfx.so", RTLD_LAZY | RTLD_NOLOAD);
+    if (handle == nullptr) {
+        handle = dlopen("libark_jsruntime.so", RTLD_LAZY | RTLD_NOLOAD);
+    }
     if (handle == nullptr) {
         return nullptr;
     }

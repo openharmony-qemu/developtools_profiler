@@ -169,3 +169,19 @@ HWTEST_F(ArkTsHookTest, SymbolNotFoundSkipsCall, TestSize.Level0)
     EXPECT_EQ(g_enableCnt.load(), 0);
     EXPECT_EQ(g_disableCnt.load(), 0);
 }
+
+/*
+ * @tc.name: DefaultResolverWithoutArkLibIsSafe
+ * @tc.desc: real dlopen resolver falls back safely when no ark runtime lib is loaded,
+ *           and the enable latch still transitions so a later disable is dispatched.
+ * @tc.type: FUNC
+ */
+HWTEST_F(ArkTsHookTest, DefaultResolverWithoutArkLibIsSafe, TestSize.Level0)
+{
+    ResetArkTsHookResolver();
+    EnableArkTsHookIfNeeded(RES_ARKTS_HEAP_MASK);
+    SetArkTsHookResolver(FakeResolver);
+    DisableArkTsHookIfNeeded();
+    EXPECT_EQ(g_enableCnt.load(), 0);
+    EXPECT_EQ(g_disableCnt.load(), 1);
+}
