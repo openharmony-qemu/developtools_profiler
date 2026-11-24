@@ -1158,8 +1158,7 @@ static void GenerateComparisonReport(const std::vector<std::string>& snapshotFil
     std::string targetFile;
     FindBaselineAndTargetSnapshots(snapshotFiles, baselineFile, targetFile);
 
-    if (baselineFile.empty() || targetFile.empty() ||
-        baselineFile == targetFile) {
+    if (baselineFile.empty() || targetFile.empty() || baselineFile == targetFile) {
         log::Loge("Comparison report: could not locate start/end snapshots ",
             "(baseline=", baselineFile.empty() ? "<missing>" : baselineFile,
             ", target=", targetFile.empty() ? "<missing>" : targetFile, ").");
@@ -1171,10 +1170,8 @@ static void GenerateComparisonReport(const std::vector<std::string>& snapshotFil
     const std::string binary = ResolveMemAnalyzerBinary();
 
     // jsleak -b <baseline> <target> -d <output_dir>
-    std::string cmd = proc::ShellQuote(binary) +
-        " jsleak -b " + proc::ShellQuote(baselineFile) +
-        " " + proc::ShellQuote(targetFile) +
-        " -d " + proc::ShellQuote(outputDir);
+    std::string cmd = proc::ShellQuote(binary) + " jsleak -b " + proc::ShellQuote(baselineFile) +
+        " " + proc::ShellQuote(targetFile) + " -d " + proc::ShellQuote(outputDir);
     // Forward ArkTS deobfuscation options (same as per-file path).
     if (!opt.sourcemapDir.empty()) {
         cmd += " --sourcemap " + proc::ShellQuote(opt.sourcemapDir);
@@ -1204,16 +1201,14 @@ static void GenerateComparisonReport(const std::vector<std::string>& snapshotFil
         if (!targetStem.empty()) {
             FlattenReportDir(outputDir, targetStem);
         }
-        const std::string htmlName =
-            (baselineStem.empty() ? "baseline" : baselineStem) + "-vs-" +
+        const std::string htmlName = (baselineStem.empty() ? "baseline" : baselineStem) + "-vs-" +
             (targetStem.empty() ? "target" : targetStem) + ".html";
         const std::string htmlPath = platform::JoinPath(outputDir, htmlName);
         log::Logok("Comparison report generated: ", htmlPath);
         if (platform::FileExists(htmlPath)) {
             platform::OpenWithDefaultApp(htmlPath);
         } else {
-            log::Loge("Comparison report HTML not found at: ", htmlPath,
-                " (the capture may have contained no data).");
+            log::Loge("Comparison report HTML not found at: ", htmlPath, " (the capture may have contained no data).");
         }
     }
 }
