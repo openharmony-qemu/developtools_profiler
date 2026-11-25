@@ -49,7 +49,24 @@ bool GetNapiStringValue(napi_env env, napi_value value, std::string& ret, size_t
 
 bool GetNapiObjectProperty(napi_env env, napi_value value, const std::string& propertyName, napi_value& ret);
 
-bool GetTheOnlyStringParam(napi_env env, napi_callback_info info, std::string &fileName);
+std::string GetNapiValueTypeString(napi_env env, napi_value value);
+
+std::string BuildParamCountError(size_t expectedCount, size_t actualCount);
+
+std::string BuildParamTypeMismatchError(uint32_t index, const std::string& expectedType, napi_env env,
+    napi_value actualValue);
+
+std::string BuildParamRequiredError(uint32_t index);
+
+std::string BuildPropertyTypeMismatchError(uint32_t index, const std::string& propertyName,
+    const std::string& expectedType, napi_env env, napi_value actualValue);
+
+std::string BuildPropertyRequiredError(uint32_t index, const std::string& propertyName);
+
+std::string BuildStringParamError(uint32_t index, napi_env env, napi_value value, size_t maxLen);
+
+bool GetTheOnlyStringParam(napi_env env, napi_callback_info info, std::string &fileName,
+    std::string* errMsg = nullptr);
 
 std::string GetFileNameParam(napi_env env, napi_callback_info info);
 class AsyncTask {

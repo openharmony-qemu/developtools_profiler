@@ -39,11 +39,6 @@ constexpr int32_t FIRST_PARAM = 0;
 constexpr int32_t SECOND_PARAM = 1;
 constexpr int32_t THIRD_PARAM = 2;
 
-constexpr const char* PARAM_ERR_MSG = "Parameter error. Possible causes:"
-    "1. Mandatory parameters are left unspecified. "
-    "2. Incorrect parameter types. "
-    "3. Parameter verification failed.";
-
 constexpr std::pair<HiDebug_ErrorCode, const char*> PROFILER_ERR_MSG_MAP[] = {
     {HIDEBUG_RES_PROF_INVALID_RESOURCE_TYPE, "Invalid resource type."},
     {HIDEBUG_RES_PROF_INVALID_MAX_DURATION, "Invalid maximum duration."},
@@ -198,7 +193,7 @@ bool ParseProfilerUint32Fields(napi_env env, napi_value config, ProfilerConfig& 
         uint32_t num = profConfig.*spec.field;
         if (!GetNapiUint32Value(env, value, num)) {
             errCode = ErrorCode::PARAMETER_ERROR;
-            errMsg = PARAM_ERR_MSG;
+            errMsg = BuildPropertyTypeMismatchError(THIRD_PARAM, spec.name, "number", env, value);
             return false;
         }
         if (num < spec.min || num > spec.max) {
@@ -221,7 +216,7 @@ bool ParseProfilerConfig(napi_env env, napi_value config, ProfilerConfig& profCo
     if (GetNapiObjectProperty(env, config, "discardDestroyed", discardValue) &&
         !GetNapiBoolValue(env, discardValue, profConfig.discardDestroyed)) {
         errCode = ErrorCode::PARAMETER_ERROR;
-        errMsg = PARAM_ERR_MSG;
+        errMsg = BuildPropertyTypeMismatchError(THIRD_PARAM, "discardDestroyed", "boolean", env, discardValue);
         return false;
     }
     return true;
@@ -240,14 +235,23 @@ bool ParseStartProfilerParams(napi_env env, napi_callback_info info, StartProfil
     size_t argc = MAX_PROFILER_ARGS;
     napi_value argv[MAX_PROFILER_ARGS] = {nullptr};
     if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) {
-        params.errMsg = PARAM_ERR_MSG;
+        params.errMsg = "Parameter error. Failed to get the callback info.";
         params.errCode = ErrorCode::PARAMETER_ERROR;
         return false;
     }
     int32_t typeValue = 0;
-    if (argc < MIN_PROFILER_ARGS || !GetNapiInt32Value(env, argv[FIRST_PARAM], typeValue) ||
-        !MatchValueType(env, argv[SECOND_PARAM], napi_function)) {
-        params.errMsg = PARAM_ERR_MSG;
+    if (argc < MIN_PROFILER_ARGS) {
+        params.errMsg = BuildParamCountError(MIN_PROFILER_ARGS, argc);
+        params.errCode = ErrorCode::PARAMETER_ERROR;
+        return false;
+    }
+    if (!GetNapiInt32Value(env, argv[FIRST_PARAM], typeValue)) {
+        params.errMsg = BuildParamTypeMismatchError(FIRST_PARAM, "ProfilerResourceType", env, argv[FIRST_PARAM]);
+        params.errCode = ErrorCode::PARAMETER_ERROR;
+        return false;
+    }
+    if (!MatchValueType(env, argv[SECOND_PARAM], napi_function)) {
+        params.errMsg = BuildParamTypeMismatchError(SECOND_PARAM, "function", env, argv[SECOND_PARAM]);
         params.errCode = ErrorCode::PARAMETER_ERROR;
         return false;
     }
@@ -255,7 +259,7 @@ bool ParseStartProfilerParams(napi_env env, napi_callback_info info, StartProfil
     params.jsCallback = argv[SECOND_PARAM];
     if (argc >= MAX_PROFILER_ARGS) {
         if (!MatchValueType(env, argv[THIRD_PARAM], napi_object)) {
-            params.errMsg = PARAM_ERR_MSG;
+            params.errMsg = BuildParamTypeMismatchError(THIRD_PARAM, "ProfilerConfig", env, argv[THIRD_PARAM]);
             params.errCode = ErrorCode::PARAMETER_ERROR;
             return false;
         }
@@ -325,7 +329,8 @@ protected:
             HILOG_ERROR(LOG_CORE, "StartProfiler done, reject with 401, SA ret: %{public}d.",
                 static_cast<int32_t>(ret_));
             apiInvokeRecorder_.SetErrorCode(ErrorCode::PARAMETER_ERROR);
-            ret = CreateErrorMessage(env, std::to_string(ErrorCode::PARAMETER_ERROR), PARAM_ERR_MSG);
+            ret = CreateErrorMessage(env, std::to_string(ErrorCode::PARAMETER_ERROR),
+                "Parameter error. The value of Param[0] or Param[2] is invalid.");
             return false;
         }
         HILOG_ERROR(LOG_CORE, "StartProfiler done, reject with errCode: %{public}d.",
