@@ -52,7 +52,7 @@ $('#processName').textContent = D.process || '未知';
 $('#heapSizeDelta').textContent = bytes(D.summary.deltaHeapSize);
 
 let mode = 'positive';
-const paths = D.pathDeltas;
+const paths = D.topRefChains;
 
 function renderPaths() {
   const list = paths.filter(x => mode === 'positive'
@@ -112,7 +112,7 @@ document.querySelectorAll('.analysis-tab').forEach(tab => {
 });
 window.ICICLE_CHARTS_DATA = D.icicleCharts || [];
 
-const leakEntries = Object.entries(D.leakObjInfo || {}).sort((a, b) =>
+const leakEntries = Object.entries(D.propertyTagObjects || {}).sort((a, b) =>
   Math.abs(b[1].retainedSizeDelta || 0) - Math.abs(a[1].retainedSizeDelta || 0));
 // 总览图搜索词：优先首条引用链的真实末帧名（与总览图树帧名一致，匿名归类桶名在树里搜不到）
 const leakKeyword = (x, name) => {
@@ -261,11 +261,7 @@ ArkUI组件/ArkTS对象泄漏分析报告<span class="help-icon" data-tooltip=")
 
 std::string JsleakRenderCompareHtml(const json& report)
 {
-    // 两差异键无对应 tab，不随 HTML 载荷下发。
-    json payload = report;
-    payload.erase("propertyTagObjects");
-    payload.erase("topRefChains");
-    const std::string data = HtmlEscapeScriptJson(payload.dump());
+    const std::string data = HtmlEscapeScriptJson(report.dump());
     std::ostringstream html;
     AppendCompareHead(html);
 
@@ -309,8 +305,6 @@ std::string JsleakWriteCompareJson(const json& report, const RunContext& ctx, co
     // content 仅保留结构化对比结论；报告头与 HTML 渲染字段在此剥离（HTML 用完整报告）。
     json content = report;
     content.erase("icicleCharts");
-    content.erase("pathDeltas");
-    content.erase("leakObjInfo");
     content.erase("generatedAt");
     content.erase("duration");
     content.erase("process");
