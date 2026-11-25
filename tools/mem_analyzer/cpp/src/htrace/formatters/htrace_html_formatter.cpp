@@ -572,7 +572,10 @@ std::string HtraceWriteAnalysisHtml(const HtraceAnalysisOutput& full,
         base = "output";
     }
     auto outPath = platform::JoinPath(outDir, base + ".html");
-    platform::CreateDirectories(outDir);
+    if (!platform::CreateDirectories(outDir)) {
+        log::Loge("Error: cannot create output directory: ", outDir);
+        return {};
+    }
 
     auto ofs = OpenOfstream(outPath);
     if (!ofs) {

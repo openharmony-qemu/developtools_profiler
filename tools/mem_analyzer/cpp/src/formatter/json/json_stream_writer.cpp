@@ -16,6 +16,7 @@
 #include "utils/file_utils.h"
 #include <iomanip>
 #include <sstream>
+#include <system_error>
 
 namespace mem_analyzer {
 
@@ -32,7 +33,10 @@ JsonStreamWriter::JsonStreamWriter(const std::string& filePath)
     // Use wide-path aware open to handle Chinese paths on Windows
     auto ofsPath = PathFromUtf8(filePath);
     file_.open(ofsPath);
-    // If the file fails to open, the stream's failbit will be set.
+    if (!file_.is_open()) {
+        throw std::system_error(errno, std::system_category(),
+            "Failed to open for writing: " + filePath);
+    }
 }
 
 JsonStreamWriter::~JsonStreamWriter()

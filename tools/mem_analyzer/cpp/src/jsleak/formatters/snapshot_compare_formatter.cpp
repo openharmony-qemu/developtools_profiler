@@ -290,7 +290,10 @@ std::string JsleakWriteCompareHtml(const json& report, const std::string& outDir
     const auto targetStem = platform::Stem(report["target"]["file"].get<std::string>());
     const std::string outPath =
         platform::JoinPath(outDir, baselineStem + "-vs-" + targetStem + ".html");
-    platform::CreateDirectories(outDir);
+    if (!platform::CreateDirectories(outDir)) {
+        log::Loge("Error: cannot create output directory: ", outDir);
+        return {};
+    }
     if (!WriteCompareFile(outPath, JsleakRenderCompareHtml(report))) {
         return {};
     }
@@ -304,7 +307,10 @@ std::string JsleakWriteCompareJson(const json& report, const RunContext& ctx, co
     const auto targetStem = platform::Stem(report["target"]["file"].get<std::string>());
     const std::string outPath =
         platform::JoinPath(outDir, baselineStem + "-vs-" + targetStem + ".json");
-    platform::CreateDirectories(outDir);
+    if (!platform::CreateDirectories(outDir)) {
+        log::Loge("Error: cannot create output directory: ", outDir);
+        return {};
+    }
 
     // content 仅保留结构化对比结论；报告头与 HTML 渲染字段在此剥离（HTML 用完整报告）。
     json content = report;

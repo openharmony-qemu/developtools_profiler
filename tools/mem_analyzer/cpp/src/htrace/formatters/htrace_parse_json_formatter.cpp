@@ -106,7 +106,10 @@ std::string HtraceWriteParseJson(const TraceDB& db, const std::string& filePath,
         base = "output";
     }
     auto outPath = platform::JoinPath(outDir, base + ".json");
-    platform::CreateDirectories(outDir);
+    if (!platform::CreateDirectories(outDir)) {
+        log::Loge("Error: cannot create output directory: ", outDir);
+        return {};
+    }
 
     JsonStreamWriter writer(outPath);
 

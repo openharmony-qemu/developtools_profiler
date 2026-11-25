@@ -250,7 +250,10 @@ std::string TshandleWriteParseJson(const TshandleParseResult& parsed, const std:
         base = "output";
     }
     auto outPath = platform::JoinPath(outDir, base + ".json");
-    platform::CreateDirectories(outDir);
+    if (!platform::CreateDirectories(outDir)) {
+        log::Loge("Error: cannot create output directory: ", outDir);
+        return {};
+    }
 
     JsonStreamWriter writer(outPath);
 

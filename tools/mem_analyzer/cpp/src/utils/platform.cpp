@@ -260,8 +260,12 @@ bool CreateDirectories(const std::string& path)
         }
     }
 #else
+    // fs::create_directories returns false when the directory already exists
+    // (with ec cleared), which is NOT a failure. Check ec instead: no error
+    // means the directory now exists (newly created or already there).
     std::error_code ec;
-    return fs::create_directories(path, ec);
+    fs::create_directories(path, ec);
+    return !ec;
 #endif
 }
 
