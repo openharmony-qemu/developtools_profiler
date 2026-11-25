@@ -146,10 +146,8 @@ bool CopyFdContent(int destFd, int srcFd)
     }
     off_t offset = 0;
     while (offset < statBuf.st_size) {
-        ssize_t copied = sendfile(destFd, srcFd, &offset, static_cast<size_t>(statBuf.st_size - offset));
-        if (copied < 0 && errno == EINTR) {
-            continue;
-        }
+        ssize_t copied = TEMP_FAILURE_RETRY(sendfile(destFd, srcFd, &offset,
+            static_cast<size_t>(statBuf.st_size - offset)));
         if (copied <= 0) {
             PROFILER_LOG_ERROR(LOG_CORE, "CopyFdContent sendfile failed errno=%d", errno);
             return false;
@@ -180,11 +178,8 @@ bool ReadFdContent(std::string& destStr, int srcFd)
     destStr.reserve(destStr.size() + static_cast<size_t>(statBuf.st_size));
     char buf[MAX_BUFFER_SIZE];
     ssize_t readed = 0;
-    while ((readed = read(srcFd, buf, sizeof(buf))) != 0) {
+    while ((readed = TEMP_FAILURE_RETRY(read(srcFd, buf, sizeof(buf)))) != 0) {
         if (readed < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
             PROFILER_LOG_ERROR(LOG_CORE, "ReadFdContent read failed errno=%d", errno);
             return false;
         }
@@ -1464,6 +1459,14 @@ void HookManager::HookManagerCtx::PopFrontFdQueue()
     std::lock_guard<std::mutex> guard(fdQueueMtx);
     if (!cachedFileFdQueue.empty()) {
         cachedFileFdQueue.pop_front();
+    }
+}
+
+void HookManager::HookManagerCtx::PopBackFdQueue()
+{
+    std::lock_guard<std::mutex> guard(fdQueueMtx);
+    if (!cachedFileFdQueue.empty()) {
+        cachedFileFdQueue.pop_back();
     }
 }
 
@@ -2887,9 +2890,13 @@ void HookManager::SetMemLeakFd(int fd)
 
 bool HookManager::HandleCachedFileFdByPid(pid_t pid, int fd, uint32_t fileIndex)
 {
-    (void)fileIndex;
+    if (fd < 0 || fileIndex >= FILE_CACHE_FD_COUNT) {
+        PROFILER_LOG_ERROR(LOG_CORE, "HandleCachedFileFdByPid invalid fd %d or fileIndex %u", fd, fileIndex);
+        return false;
+    }
     auto item = FindHookContext(pid, "");
     if (item == nullptr) {
+        PROFILER_LOG_ERROR(LOG_CORE, "HandleCachedFileFdByPid context not found, dropping fd %d", fd);
         return false;
     }
     if (item->stackPreprocess != nullptr) {
@@ -2905,7 +2912,8 @@ bool HookManager::HandleCachedFileFdByPid(pid_t pid, int fd, uint32_t fileIndex)
     }
     
     if (item->readyFileNotifier != nullptr && !item->readyFileNotifier->Post(1)) {
-        PROFILER_LOG_ERROR(LOG_CORE, "HandleCachedFileFdByPid post ready notifier failed");
+        item->PopBackFdQueue();
+        PROFILER_LOG_ERROR(LOG_CORE, "HandleCachedFileFdByPid post ready notifier failed, rolled back fd %d", fd);
         return false;
     }
     return true;
@@ -2968,6 +2976,9 @@ void HookManager::SaveInitialCacheFds(pid_t pid, uint16_t fileIndex, int fd)
         return;
     }
     int dupFd = dup(fd);
+    if (dupFd < 0) {
+        PROFILER_LOG_ERROR(LOG_CORE, "SaveInitialCacheFds: failed to track data fd %d, errno=%d", fd, errno);
+    }
     if (fileIndex == 0) {
         item->SetCurrentActiveCacheFd(fileIndex, dupFd);
     } else {
@@ -2983,13 +2994,20 @@ void HookManager::RotateCacheFdOnReturn(pid_t pid, uint16_t returnedFileIndex, i
         PROFILER_LOG_ERROR(LOG_CORE, "RotateCacheFdOnReturn: context not found for pid %d", pid);
         return;
     }
-    if (fd < 0 || returnedFileIndex >= FILE_CACHE_FD_COUNT) {
+    if (returnedFileIndex >= FILE_CACHE_FD_COUNT) {
         item->SetCurrentActiveCacheFd(0, -1);
-        PROFILER_LOG_INFO(LOG_CORE, "RotateCacheFdOnReturn:invalid fd %d or fileIndex %d", fd, returnedFileIndex);
+        PROFILER_LOG_ERROR(LOG_CORE, "RotateCacheFdOnReturn: invalid fileIndex %u", returnedFileIndex);
+        return;
+    }
+    if (fd < 0) {
+        item->RotateActiveCacheFd(returnedFileIndex, -1);
         return;
     }
 
     int dupFd = dup(fd);
+    if (dupFd < 0) {
+        PROFILER_LOG_ERROR(LOG_CORE, "RotateCacheFdOnReturn: failed to track data fd %d, errno=%d", fd, errno);
+    }
     item->RotateActiveCacheFd(returnedFileIndex, dupFd);
     PROFILER_LOG_INFO(LOG_CORE, "RotateCacheFdOnReturn: pid:%d returnedIndex:%u dupFd:%d",
         pid, returnedFileIndex, dupFd);

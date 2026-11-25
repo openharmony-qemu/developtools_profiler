@@ -353,6 +353,22 @@ HWTEST_F(HookServiceExceptionTest, FileCacheFdAndSharedMemoryFdRejectMissingReso
 }
 
 /*
+ * @tc.name: SendFileCacheFdFailureDoesNotTrackFd
+ * @tc.desc: failed CREATED delivery does not change active or pending cache state
+ * @tc.type: FUNC
+ */
+HWTEST_F(HookServiceExceptionTest, SendFileCacheFdFailureDoesNotTrackFd, TestSize.Level0)
+{
+    auto ctx = AddFileCacheContext(hookManager_, getpid(), "native_daemon_ut");
+    ASSERT_TRUE(ctx != nullptr);
+    hookService_ = std::make_shared<HookService>(clientConfig_, hookManager_);
+    SocketContext socketContext;
+    EXPECT_FALSE(hookService_->SendFileCacheFd(socketContext, getpid(), 0));
+    EXPECT_TRUE(ctx->pendingCacheFds.empty());
+    EXPECT_EQ(ctx->currentActiveCacheFd, -1);
+}
+
+/*
  * @tc.name: HandlePeerMessageRejectsInvalidPreloadData
  * @tc.desc: test non-cache peer messages with invalid preload payload.
  * @tc.type: FUNC

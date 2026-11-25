@@ -1211,6 +1211,11 @@ bool StackPreprocess::BuildCallFrames(const std::shared_ptr<HookRecord>& hookRec
     const auto* asyncData = reinterpret_cast<const AsyncStackData*>(rawData->stackContext);
 
     if (hookConfig_.nested_async_stack_enable() && asyncData->nestedAsyncCount > 0) {
+        if (rawData->originSize < sizeof(AsyncStackData)) {
+            PROFILER_LOG_ERROR(LOG_CORE, "BuildCallFrames: nested async count %u but size %u < %zu",
+                asyncData->nestedAsyncCount, rawData->originSize, sizeof(AsyncStackData));
+            return false;
+        }
         return BuildNestedAsyncCallFrames(asyncData, hookRecord, callFrames);
     }
 

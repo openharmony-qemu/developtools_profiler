@@ -1589,6 +1589,24 @@ HWTEST_F(HookManagerExtTest, HandleCachedFileFdByPidWithoutNotifierStillQueuesFd
 }
 
 /*
+ * @tc.name: HandleCachedFileFdByPidRejectsInvalidInput
+ * @tc.desc: invalid fd and file index are rejected without changing the queue
+ * @tc.type: FUNC
+ */
+HWTEST_F(HookManagerExtTest, HandleCachedFileFdByPidRejectsInvalidInput, TestSize.Level0)
+{
+    auto ctx = CreateFileCacheCtx(TEST_PID);
+    ASSERT_TRUE(ctx != nullptr);
+    EXPECT_FALSE(hookManager_->HandleCachedFileFdByPid(TEST_PID, -1, 0));
+    EXPECT_EQ(ctx->GetFdQueueSize(), 0u);
+    int fd = CreateCacheFileWithRecord(MALLOC_MSG);
+    ASSERT_GE(fd, 0);
+    EXPECT_FALSE(hookManager_->HandleCachedFileFdByPid(TEST_PID, fd, FILE_CACHE_FD_COUNT));
+    EXPECT_EQ(ctx->GetFdQueueSize(), 0u);
+    close(fd);
+}
+
+/*
  * @tc.name: HandleClientDisconnectedByPidWithoutStackPreprocessReturnsFalse
  * @tc.desc: test shared memory mode rejects disconnected pid when stackPreprocess is absent.
  * @tc.type: FUNC
@@ -2506,6 +2524,33 @@ HWTEST_F(HookManagerExtTest, RotateCacheFdOnReturnBasic, TestSize.Level0)
     EXPECT_EQ(ctx->pendingCacheFds.size(), 1u);
 
     close(ctx->pendingCacheFds[0]);
+}
+
+/*
+ * @tc.name: RotateCacheFdOnReturnWithoutNewFdPromotesPending
+ * @tc.desc: stopping replenishment still promotes the pending file to active
+ * @tc.type: FUNC
+ */
+HWTEST_F(HookManagerExtTest, RotateCacheFdOnReturnWithoutNewFdPromotesPending, TestSize.Level0)
+{
+    auto ctx = CreateFileCacheCtx(TEST_PID);
+    ASSERT_TRUE(ctx != nullptr);
+    char tempPathActive[] = "/data/local/tmp/test_rotate_no_new_active_XXXXXX";
+    int activeFd = mkstemp(tempPathActive);
+    ASSERT_GE(activeFd, 0);
+    EXPECT_EQ(unlink(tempPathActive), 0);
+    char tempPathPending[] = "/data/local/tmp/test_rotate_no_new_pending_XXXXXX";
+    int pendingFd = mkstemp(tempPathPending);
+    ASSERT_GE(pendingFd, 0);
+    EXPECT_EQ(unlink(tempPathPending), 0);
+    ctx->SetCurrentActiveCacheFd(0, activeFd);
+    ctx->AddPendingCacheFd(1, pendingFd);
+    hookManager_->RotateCacheFdOnReturn(TEST_PID, 0, -1);
+    EXPECT_EQ(ctx->currentActiveCacheFd, pendingFd);
+    EXPECT_EQ(ctx->currentActiveFileIndex, 1);
+    EXPECT_TRUE(ctx->pendingCacheFds.empty());
+    close(ctx->currentActiveCacheFd);
+    ctx->currentActiveCacheFd = -1;
 }
 
 /*

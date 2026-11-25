@@ -82,6 +82,7 @@ std::atomic<bool> g_syncStart {false};
 std::atomic<bool> g_hookConnectDone {false};
 std::condition_variable g_syncStartCond;
 std::mutex g_syncStartMutex;
+bool g_fullRecord = false;
 
 #if defined(__aarch64__)
 std::shared_ptr<AddressHandler> g_wholeAddrHandler = nullptr;
@@ -660,6 +661,9 @@ static void inline __attribute__((always_inline)) SetStackRawData(BaseStackRawDa
 
 static void inline __attribute__((always_inline)) AddAllocAddr(void* pRet)
 {
+    if (g_fullRecord) {
+        return;
+    }
     auto addrHandler = (std::atomic_load)(&g_addrHandler);
     if ((g_clientConfig.sampleInterval >= THRESHOLD) && (addrHandler != nullptr)) {
         addrHandler->AddAllocAddr(reinterpret_cast<uint64_t>(pRet));
@@ -685,7 +689,7 @@ int32_t hook_fill_data(int sample_type, void *sample_addr, size_t size, size_t a
         return 0;
     }
 
-    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack);
+    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack, asyncData.nestedAsyncCount);
     if (static_cast<size_t>(realSize + 4) > buff_len) {
         return 0;
     }
@@ -774,7 +778,7 @@ extern "C" __attribute__((visibility("default"), used)) void* hook_malloc(void* 
     }
 
     AddAllocAddr(ret);
-    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack);
+    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack, asyncData.nestedAsyncCount);
     bool sendResult = false;
     if (isAsyncStack) {
         SetStackRawData(asyncData, MALLOC_MSG, ret, size);
@@ -827,7 +831,7 @@ extern "C" __attribute__((visibility("default"), used)) void* hook_aligned_alloc
     }
     AddAllocAddr(ret);
     const bool isAsyncStack = g_clientConfig.fpunwind && g_clientConfig.asyncStackEnable;
-    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack);
+    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack, asyncData.nestedAsyncCount);
     bool sendResult = false;
     if (isAsyncStack) {
         SetStackRawData(asyncData, MALLOC_MSG, ret, len);
@@ -889,7 +893,7 @@ void* __attribute__((noinline)) hook_calloc(void* (*fn)(size_t, size_t), size_t 
     }
     AddAllocAddr(pRet);
     const bool isAsyncStack = g_clientConfig.fpunwind && g_clientConfig.asyncStackEnable;
-    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack);
+    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack, asyncData.nestedAsyncCount);
     bool sendResult = false;
     if (isAsyncStack) {
         SetStackRawData(asyncData, MALLOC_MSG, pRet, totalSize);
@@ -959,7 +963,7 @@ void* __attribute__((noinline)) hook_realloc(void* (*fn)(void*, size_t), void* p
     }
     AddAllocAddr(pRet);
     const bool isAsyncStack = g_clientConfig.fpunwind && g_clientConfig.asyncStackEnable;
-    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack);
+    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack, asyncData.nestedAsyncCount);
     bool sendResult = false;
     if (isAsyncStack) {
         SetStackRawData(freeAsyncData, FREE_MSG, ptr, 0);
@@ -1010,11 +1014,13 @@ void HookFreeStatisticsInterval(void (*free_func)(void*), void* p)
         return;
     }
     PERF_TRACK(OperatType::free);
-    auto addrHandler = (std::atomic_load)(&g_addrHandler);
-    if ((g_clientConfig.sampleInterval >= THRESHOLD) && (addrHandler != nullptr)) {
-        if (!addrHandler->CheckAddr(reinterpret_cast<uint64_t>(p))) {
-            free_func(p);
-            return;
+    if (!g_fullRecord) {
+        auto addrHandler = (std::atomic_load)(&g_addrHandler);
+        if ((g_clientConfig.sampleInterval >= THRESHOLD) && (addrHandler != nullptr)) {
+            if (!addrHandler->CheckAddr(reinterpret_cast<uint64_t>(p))) {
+                free_func(p);
+                return;
+            }
         }
     }
 
@@ -1051,10 +1057,12 @@ extern "C" __attribute__((visibility("default"), used)) void hook_free(void (*fr
     }
     PERF_TRACK(OperatType::free);
 
-    auto addrHandler = (std::atomic_load)(&g_addrHandler);
-    if ((g_clientConfig.sampleInterval >= THRESHOLD) && (addrHandler != nullptr)) {
-        if (!addrHandler->CheckAddr(reinterpret_cast<uint64_t>(p))) {
-            return;
+    if (!g_fullRecord) {
+        auto addrHandler = (std::atomic_load)(&g_addrHandler);
+        if ((g_clientConfig.sampleInterval >= THRESHOLD) && (addrHandler != nullptr)) {
+            if (!addrHandler->CheckAddr(reinterpret_cast<uint64_t>(p))) {
+                return;
+            }
         }
     }
 
@@ -1066,7 +1074,7 @@ extern "C" __attribute__((visibility("default"), used)) void hook_free(void (*fr
         return;
     }
     const bool isAsyncStack = g_clientConfig.fpunwind && g_clientConfig.asyncStackEnable;
-    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack);
+    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack, asyncData.nestedAsyncCount);
     HookClientHolder client(g_hookClient);
     if (isAsyncStack) {
         SetStackRawData(asyncData, FREE_MSG, p, 0);
@@ -1189,7 +1197,7 @@ void* __attribute__((noinline)) hook_mmap(void*(*fn)(void*, size_t, int, int, in
         return ret;
     }
     const bool isAsyncStack = g_clientConfig.fpunwind && g_clientConfig.asyncStackEnable;
-    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack);
+    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack, asyncData.nestedAsyncCount);
 
     // Get tagName for mmap file
     char* p = strrchr(fileName, '/');
@@ -1262,7 +1270,7 @@ int __attribute__((noinline)) hook_munmap(int(*fn)(void*, size_t), void* addr, s
     if (!CollectStackInfoWithAsyncData(rawdata, asyncData, param)) {
         return ret;
     }
-    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack);
+    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack, asyncData.nestedAsyncCount);
     if (isAsyncStack) {
         SetStackRawData(asyncData, MUNMAP_MSG, addr, length);
         asyncData.ts = unmapTime;
@@ -1369,7 +1377,7 @@ void __attribute__((noinline)) hook_memtrace(void* addr, size_t size, const char
 
     uint16_t type = isUsing ? MEMORY_USING_MSG : MEMORY_UNUSING_MSG;
     const bool isAsyncStack = g_clientConfig.fpunwind && g_clientConfig.asyncStackEnable;
-    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack);
+    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack, asyncData.nestedAsyncCount);
     uint32_t tagId = GetTagId(tag);
     uint32_t originSize = realSize + param.stackSize;
     if (isAsyncStack) {
@@ -1500,7 +1508,7 @@ void __attribute__((noinline)) hook_restrace(unsigned long long mask,
     }
     uint16_t type = isUsing ? MEMORY_USING_MSG : MEMORY_UNUSING_MSG;
     const bool isAsyncStack = g_clientConfig.fpunwind && g_clientConfig.asyncStackEnable;
-    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack);
+    int realSize = HookGuard::CalculateRealSize(param.fpStackDepth, isAsyncStack, asyncData.nestedAsyncCount);
     if (isAsyncStack) {
         SetStackRawData(asyncData, type, addr, size);
         FillNodeInfo(asyncData);

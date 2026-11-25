@@ -17,16 +17,25 @@
 
 #include <chrono>
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <thread>
 #include <unistd.h>
 #include <utility>
 #include "securec.h"
+#include "logging.h"
 
 namespace {
 constexpr auto WAIT_NEXT_CACHE_FILE_INTERVAL = std::chrono::milliseconds(5);
 constexpr auto WAIT_NEXT_CACHE_FILE_TIMEOUT = std::chrono::seconds(3);
+constexpr int MAX_ROTATION_ATTEMPTS = 2;
+// Bound the drain wait to avoid a stuck flush.
+constexpr auto WAIT_WRITERS_IDLE_TIMEOUT = std::chrono::seconds(3);
+constexpr auto WAIT_ROTATION_TIMEOUT = WAIT_WRITERS_IDLE_TIMEOUT + WAIT_NEXT_CACHE_FILE_TIMEOUT;
+constexpr uint64_t RECORD_DROP_LOG_INTERVAL = 100;
+// Uses the cached tid to identify flush-thread re-entry without allocating TLS memory.
+std::atomic<pid_t> g_flushRotateTid{0};
 }
 
 using namespace OHOS::Developtools::NativeDaemon;
@@ -41,7 +50,8 @@ CacheFileWriter::CacheFileWriter(uint32_t cacheMemorySize)
 
 CacheFileWriter::~CacheFileWriter()
 {
-    if (!isCacheFileEnded_ && writeOffset_ > DATA_SIZE_HEADER_LEN) {
+    StopFlushThread();
+    if (!isCacheFileEnded_ && reserved_.load(std::memory_order_acquire) > DATA_SIZE_HEADER_LEN) {
         SetCacheFileWriterEnd();
     } else {
         Flush();
@@ -55,15 +65,43 @@ CacheFileWriter::~CacheFileWriter()
 
 void CacheFileWriter::Prepare(FileEventCallback callback)
 {
-    std::lock_guard<std::mutex> lock(writeMutex_);
-    fileEventCallback_ = std::move(callback);
-    initialized_ = true;
+    {
+        std::lock_guard<std::mutex> lock(fileMutex_);
+        fileEventCallback_ = std::move(callback);
+        initialized_ = true;
+    }
+    if (!flushThread_.joinable()) {
+        flushThread_ = std::thread(&CacheFileWriter::FlushThreadLoop, this);
+    }
 }
 
 void CacheFileWriter::EnterStopMode()
 {
-    std::lock_guard<std::mutex> lock(writeMutex_);
-    stopModeEnabled_ = true;
+    {
+        std::lock_guard<std::mutex> cvlk(cvMutex_);
+        stopModeEnabled_.store(true, std::memory_order_release);
+        bufferReadyCv_.notify_all();
+    }
+    {
+        std::lock_guard<std::mutex> cvlk(cvMutex_);
+        flushCv_.notify_one();
+    }
+}
+
+void CacheFileWriter::StopFlushThread()
+{
+    if (!flushThread_.joinable()) {
+        return;
+    }
+    stopModeEnabled_.store(true, std::memory_order_release);
+    flushExitRequested_.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> cvlk(cvMutex_);
+        bufferFull_.store(false, std::memory_order_release);
+        flushCv_.notify_one();
+    }
+    bufferReadyCv_.notify_all();
+    flushThread_.join();
 }
 
 bool CacheFileWriter::AddCacheFile(uint16_t fileIndex, int fd)
@@ -71,7 +109,7 @@ bool CacheFileWriter::AddCacheFile(uint16_t fileIndex, int fd)
     if (fd < 0 || fileIndex >= FILE_CACHE_FD_COUNT) {
         return false;
     }
-    std::lock_guard<std::mutex> lock(writeMutex_);
+    std::lock_guard<std::mutex> lock(fileMutex_);
     if (pendingFileFds_[fileIndex] >= 0 || currentFileIndex_ == fileIndex) {
         return false;
     }
@@ -79,52 +117,167 @@ bool CacheFileWriter::AddCacheFile(uint16_t fileIndex, int fd)
     return true;
 }
 
-// caller must hold writeMutex_; backpressure, writable file, flush and zero-size guard before writing
-bool CacheFileWriter::PrepareRecordWrite(uint32_t totalSize, size_t incomingSize)
+// Request file rotation and wait without holding fileMutex_.
+bool CacheFileWriter::RequestRotation()
 {
-    if (!stopModeEnabled_ && ShouldApplyBackpressure()) {
+    bufferFull_.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> cvlk(cvMutex_);
+        flushCv_.notify_one();
+    }
+    std::unique_lock<std::mutex> lk(cvMutex_);
+    return bufferReadyCv_.wait_for(lk, WAIT_ROTATION_TIMEOUT, [this] {
+        return !bufferFull_.load(std::memory_order_acquire) ||
+               isCacheFileEnded_.load(std::memory_order_acquire);
+    });
+}
+
+// Wait for an in-progress rotation without blocking indefinitely.
+bool CacheFileWriter::WaitForDrain()
+{
+    std::unique_lock<std::mutex> lk(cvMutex_);
+    return bufferReadyCv_.wait_for(lk, WAIT_ROTATION_TIMEOUT, [this] {
+        return !draining_.load(std::memory_order_acquire) ||
+               isCacheFileEnded_.load(std::memory_order_acquire);
+    });
+}
+
+// Wait without spinning until active writers finish copying.
+bool CacheFileWriter::WaitForWritersIdle()
+{
+    std::unique_lock<std::mutex> lk(cvMutex_);
+    bool idle = writersIdleCv_.wait_for(lk, WAIT_WRITERS_IDLE_TIMEOUT, [this] {
+        return activeWriters_.load(std::memory_order_acquire) == 0;
+    });
+    return idle && activeWriters_.load(std::memory_order_acquire) == 0;
+}
+
+// Wake all waiters when the last writer finishes.
+void CacheFileWriter::ReleaseActiveWriter()
+{
+    if (activeWriters_.fetch_sub(1, std::memory_order_release) == 1) {
+        // Rotation and session-end paths may both be waiting.
+        writersIdleCv_.notify_all();
+    }
+}
+
+void CacheFileWriter::LogRecordDrop()
+{
+    uint64_t dropped = droppedRecordCount_.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (dropped == 1 || dropped % RECORD_DROP_LOG_INTERVAL == 0) {
+        HILOG_BASE_WARN(LOG_CORE, "Cache file rotation failed, dropped records: %{public}llu",
+            static_cast<unsigned long long>(dropped));
+    }
+}
+
+bool CacheFileWriter::IsRecordWriteStopped() const
+{
+    return isCacheFileEnded_.load(std::memory_order_acquire);
+}
+
+bool CacheFileWriter::WaitIfDraining()
+{
+    if (!draining_.load(std::memory_order_acquire)) {
+        return true;
+    }
+    if (g_flushRotateTid.load(std::memory_order_acquire) == gettid()) {
+        return false;
+    }
+    return WaitForDrain();
+}
+
+bool CacheFileWriter::EnsureRecordFileMapped()
+{
+    if (mmapAddr_ != nullptr) {
+        return true;
+    }
+    std::lock_guard<std::mutex> lock(fileMutex_);
+    // A mapped file or a pending fd handoff must be completed by the rotation path first.
+    if (mmapAddr_ != nullptr || currentFileFd_ >= 0) {
+        return true;
+    }
+    return SwitchToNextCacheFile();
+}
+
+bool CacheFileWriter::TryReserveRecord(uint32_t cur, size_t incomingSize, uint32_t& outOff)
+{
+    std::lock_guard<std::mutex> stateLock(cvMutex_);
+    if (IsRecordWriteStopped() || draining_.load(std::memory_order_acquire) || mmapAddr_ == nullptr) {
+        return false;
+    }
+    activeWriters_.fetch_add(1, std::memory_order_acq_rel);
+    if (reserved_.compare_exchange_strong(cur, cur + incomingSize,
+        std::memory_order_acq_rel, std::memory_order_acquire)) {
+        outOff = cur;
+        return true;
+    }
+    ReleaseActiveWriter();
+    return false;
+}
+
+// Reserve a contiguous slot; the caller releases the active writer after copying.
+bool CacheFileWriter::PrepareRecordWrite(uint32_t totalSize, size_t incomingSize, uint32_t& outOff)
+{
+    if (!stopModeEnabled_.load(std::memory_order_acquire) && ShouldApplyBackpressure()) {
         ApplyBackpressureDelay();
-    }
-    if (!EnsureWritableCacheFile()) {
-        return false;
-    }
-    if (writeOffset_ + incomingSize > mmapSize_ && !FlushMemoryCacheToFile()) {
-        return false;
     }
     if (totalSize == 0) {
         return false;
     }
-    return true;
-}
-
-// caller must hold writeMutex_; rollback on failure or count the committed record
-bool CacheFileWriter::FinishRecordWrite(bool ok, uint32_t originalOffset, size_t incomingSize)
-{
-    if (!ok) {
-        writeOffset_ = originalOffset;
-        return false;
+    int rotations = 0;
+    while (rotations <= MAX_ROTATION_ATTEMPTS) {
+        if (IsRecordWriteStopped()) {
+            return false;
+        }
+        if (!WaitIfDraining() || !EnsureRecordFileMapped()) {
+            LogRecordDrop();
+            return false;
+        }
+        uint32_t cur = reserved_.load(std::memory_order_acquire);
+        if (cur + incomingSize > mmapSize_) {
+            if (rotations == MAX_ROTATION_ATTEMPTS || !RequestRotation()) {
+                LogRecordDrop();
+                return false;
+            }
+            ++rotations;
+            continue;
+        }
+        if (TryReserveRecord(cur, incomingSize, outOff)) {
+            return true;
+        }
     }
-    fileRecordCount_++;
-    return true;
+    return false;
 }
 
 bool CacheFileWriter::Write(const void* data, size_t size)
 {
-    if (data == nullptr || size == 0 || size > MAX_SINGLE_RECORD_SIZE || !initialized_ || isCacheFileEnded_) {
+    if (data == nullptr || size == 0 || size > MAX_SINGLE_RECORD_SIZE || !initialized_ ||
+        isCacheFileEnded_) {
         return false;
     }
     uint32_t totalSize = size;
     size_t incomingSize = sizeof(totalSize) + size;
-    std::lock_guard<std::mutex> lock(writeMutex_);
-    if (!PrepareRecordWrite(totalSize, incomingSize)) {
+    uint32_t myOff = 0;
+    if (!PrepareRecordWrite(totalSize, incomingSize, myOff)) {
         return false;
     }
-    uint32_t originalOffset = writeOffset_;
-    bool ok = WriteToMemoryCache(&totalSize, sizeof(totalSize)) && WriteToMemoryCache(data, size);
-    return FinishRecordWrite(ok, originalOffset, incomingSize);
+    uint8_t* base = mmapAddr_;
+    bool ok = (memcpy_s(base + myOff, mmapSize_ - myOff, &totalSize, sizeof(totalSize)) == EOK);
+    ok = ok && (memcpy_s(base + myOff + sizeof(totalSize), mmapSize_ - myOff - sizeof(totalSize),
+                         data, size) == EOK);
+    if (!ok) {
+        uint32_t zero = 0;
+        (void)memcpy_s(base + myOff, sizeof(zero), &zero, sizeof(zero));
+    }
+    ReleaseActiveWriter();
+    if (ok) {
+        fileRecordCount_.fetch_add(1, std::memory_order_relaxed);
+    }
+    return ok;
 }
 
-bool CacheFileWriter::WriteWithPayload(const void* data, size_t size, const void* payload, size_t payloadSize)
+bool CacheFileWriter::WriteWithPayload(const void* data, size_t size, const void* payload,
+                                       size_t payloadSize)
 {
     if (data == nullptr || size == 0 || size + payloadSize > MAX_SINGLE_RECORD_SIZE ||
         !initialized_ || isCacheFileEnded_) {
@@ -132,20 +285,33 @@ bool CacheFileWriter::WriteWithPayload(const void* data, size_t size, const void
     }
     uint32_t totalSize = size + payloadSize;
     size_t incomingSize = sizeof(totalSize) + size + payloadSize;
-    std::lock_guard<std::mutex> lock(writeMutex_);
-    if (!PrepareRecordWrite(totalSize, incomingSize)) {
+    uint32_t myOff = 0;
+    if (!PrepareRecordWrite(totalSize, incomingSize, myOff)) {
         return false;
     }
-    uint32_t originalOffset = writeOffset_;
-    bool ok = WriteToMemoryCache(&totalSize, sizeof(totalSize)) && WriteToMemoryCache(data, size);
+    uint8_t* base = mmapAddr_;
+    bool ok = (memcpy_s(base + myOff, mmapSize_ - myOff, &totalSize, sizeof(totalSize)) == EOK);
+    ok = ok && (memcpy_s(base + myOff + sizeof(totalSize), mmapSize_ - myOff - sizeof(totalSize),
+                         data, size) == EOK);
     if (payload != nullptr && payloadSize > 0) {
-        ok = ok && WriteToMemoryCache(payload, payloadSize);
+        ok = ok && (memcpy_s(base + myOff + sizeof(totalSize) + size,
+                             mmapSize_ - myOff - sizeof(totalSize) - size,
+                             payload, payloadSize) == EOK);
     }
-    return FinishRecordWrite(ok, originalOffset, incomingSize);
+    if (!ok) {
+        uint32_t zero = 0;
+        (void)memcpy_s(base + myOff, sizeof(zero), &zero, sizeof(zero));
+    }
+    ReleaseActiveWriter();
+    if (ok) {
+        fileRecordCount_.fetch_add(1, std::memory_order_relaxed);
+    }
+    return ok;
 }
 
-bool CacheFileWriter::WriteWithExtraData(const void* data, size_t size, const void* payload, size_t payloadSize,
-    const void* firstExtra, size_t firstExtraSize, const void* secondExtra, size_t secondExtraSize)
+bool CacheFileWriter::WriteWithExtraData(const void* data, size_t size, const void* payload,
+    size_t payloadSize, const void* firstExtra, size_t firstExtraSize,
+    const void* secondExtra, size_t secondExtraSize)
 {
     if (payload == nullptr) {
         payloadSize = 0;
@@ -157,44 +323,80 @@ bool CacheFileWriter::WriteWithExtraData(const void* data, size_t size, const vo
         secondExtraSize = 0;
     }
     uint32_t totalSize = size + payloadSize + firstExtraSize + secondExtraSize;
-    if (data == nullptr || size == 0 || totalSize > MAX_SINGLE_RECORD_SIZE || !initialized_ || isCacheFileEnded_) {
+    if (data == nullptr || size == 0 || totalSize > MAX_SINGLE_RECORD_SIZE || !initialized_ ||
+        isCacheFileEnded_) {
         return false;
     }
     size_t incomingSize = sizeof(totalSize) + totalSize;
-    std::lock_guard<std::mutex> lock(writeMutex_);
-    if (!PrepareRecordWrite(totalSize, incomingSize)) {
+    uint32_t myOff = 0;
+    if (!PrepareRecordWrite(totalSize, incomingSize, myOff)) {
         return false;
     }
-    uint32_t originalOffset = writeOffset_;
-    bool ok = WriteToMemoryCache(&totalSize, sizeof(totalSize)) && WriteToMemoryCache(data, size);
+    uint8_t* base = mmapAddr_;
+    size_t pos = myOff;
+    bool ok = (memcpy_s(base + pos, mmapSize_ - pos, &totalSize, sizeof(totalSize)) == EOK);
+    pos += sizeof(totalSize);
+    ok = ok && (memcpy_s(base + pos, mmapSize_ - pos, data, size) == EOK);
+    pos += size;
     if (payloadSize > 0) {
-        ok = ok && WriteToMemoryCache(payload, payloadSize);
+        ok = ok && (memcpy_s(base + pos, mmapSize_ - pos, payload, payloadSize) == EOK);
+        pos += payloadSize;
     }
     if (firstExtraSize > 0) {
-        ok = ok && WriteToMemoryCache(firstExtra, firstExtraSize);
+        ok = ok && (memcpy_s(base + pos, mmapSize_ - pos, firstExtra, firstExtraSize) == EOK);
+        pos += firstExtraSize;
     }
     if (secondExtraSize > 0) {
-        ok = ok && WriteToMemoryCache(secondExtra, secondExtraSize);
+        ok = ok && (memcpy_s(base + pos, mmapSize_ - pos, secondExtra, secondExtraSize) == EOK);
+        pos += secondExtraSize;
     }
-    return FinishRecordWrite(ok, originalOffset, incomingSize);
+    if (!ok) {
+        uint32_t zero = 0;
+        (void)memcpy_s(base + myOff, sizeof(zero), &zero, sizeof(zero));
+    }
+    ReleaseActiveWriter();
+    if (ok) {
+        fileRecordCount_.fetch_add(1, std::memory_order_relaxed);
+    }
+    return ok;
 }
 
 void CacheFileWriter::SetCacheFileWriterEnd()
 {
-    std::lock_guard<std::mutex> lock(writeMutex_);
-    if (isCacheFileEnded_) {
+    std::lock_guard<std::mutex> rotationLock(rotationMutex_);
+    if (isCacheFileEnded_.exchange(true)) {
         return;
     }
-    isCacheFileEnded_ = true;
-    if (writeOffset_ > DATA_SIZE_HEADER_LEN) {
-        (void)FlushMemoryCacheToFile();
+    // Never unmap while a writer still owns a record slot.
+    if (!WaitForWritersIdle()) {
+        isCacheFileEnded_.store(false, std::memory_order_release);
+        bufferReadyCv_.notify_all();
         return;
     }
-    UnmapMemory();
-    if (currentFileFd_ >= 0) {
-        (void)ReturnCurrentCacheFile();
+    {
+        std::lock_guard<std::mutex> flk(fileMutex_);
+        if (reserved_.load(std::memory_order_acquire) > DATA_SIZE_HEADER_LEN && mmapAddr_ != nullptr) {
+            UpdateDataSizeHeader();
+        }
+        UnmapMemory();
+        if (currentFileFd_ >= 0 && !ReturnCurrentCacheFile()) {
+            isCacheFileEnded_.store(false, std::memory_order_release);
+            bufferReadyCv_.notify_all();
+            return;
+        }
     }
-    (void)NotifyStopEvent();
+    if (!NotifyStopEvent()) {
+        isCacheFileEnded_.store(false, std::memory_order_release);
+        bufferReadyCv_.notify_all();
+        return;
+    }
+    stopModeEnabled_.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> cvlk(cvMutex_);
+        bufferFull_.store(false, std::memory_order_release);
+    }
+    flushCv_.notify_one();
+    bufferReadyCv_.notify_all();
 }
 
 bool CacheFileWriter::MapFileToMemory(int fd)
@@ -221,8 +423,8 @@ bool CacheFileWriter::MapFileToMemory(int fd)
     }
     mmapAddr_ = static_cast<uint8_t*>(addr);
     mmapSize_ = MMAP_FILE_SIZE;
-    writeOffset_ = DATA_SIZE_HEADER_LEN;
-    fileRecordCount_ = 0;
+    reserved_.store(DATA_SIZE_HEADER_LEN, std::memory_order_release);
+    fileRecordCount_.store(0, std::memory_order_release);
     uint32_t dataSize = 0;
     if (memcpy_s(mmapAddr_, mmapSize_, &dataSize, DATA_SIZE_HEADER_LEN) != EOK) {
         UnmapMemory();
@@ -239,30 +441,35 @@ void CacheFileWriter::UnmapMemory()
     }
     mmapAddr_ = nullptr;
     mmapSize_ = 0;
-    writeOffset_ = 0;
 }
 
 void CacheFileWriter::UpdateDataSizeHeader()
 {
-    if (mmapAddr_ == nullptr || mmapSize_ < DATA_SIZE_HEADER_LEN || writeOffset_ < DATA_SIZE_HEADER_LEN) {
+    if (mmapAddr_ == nullptr || mmapSize_ < DATA_SIZE_HEADER_LEN ||
+        reserved_.load(std::memory_order_acquire) < DATA_SIZE_HEADER_LEN) {
         return;
     }
-    uint32_t dataSize = writeOffset_ - DATA_SIZE_HEADER_LEN;
+    uint32_t dataSize = reserved_.load(std::memory_order_acquire) - DATA_SIZE_HEADER_LEN;
     (void)memcpy_s(mmapAddr_, DATA_SIZE_HEADER_LEN, &dataSize, DATA_SIZE_HEADER_LEN);
 }
 
+// Test-only append helper; production writes use TryReserveRecord.
 bool CacheFileWriter::WriteToMemoryCache(const void* data, size_t size)
 {
     if (size == 0) {
         return true;
     }
-    if (mmapAddr_ == nullptr || data == nullptr || writeOffset_ + size > mmapSize_) {
+    if (mmapAddr_ == nullptr || data == nullptr) {
         return false;
     }
-    if (memcpy_s(mmapAddr_ + writeOffset_, mmapSize_ - writeOffset_, data, size) != EOK) {
+    uint32_t off = reserved_.load(std::memory_order_acquire);
+    if (off + size > mmapSize_) {
         return false;
     }
-    writeOffset_ += size;
+    if (memcpy_s(mmapAddr_ + off, mmapSize_ - off, data, size) != EOK) {
+        return false;
+    }
+    reserved_.store(off + static_cast<uint32_t>(size), std::memory_order_release);
     return true;
 }
 
@@ -274,22 +481,43 @@ bool CacheFileWriter::EnsureWritableCacheFile()
 bool CacheFileWriter::FlushEndedCacheFile()
 {
     if (mmapAddr_ == nullptr) {
+        {
+            std::lock_guard<std::mutex> flk(fileMutex_);
+            if (currentFileFd_ >= 0 && !ReturnCurrentCacheFile()) {
+                return false;
+            }
+        }
         return NotifyStopEvent();
     }
     UpdateDataSizeHeader();
-    if (msync(mmapAddr_, mmapSize_, MS_ASYNC) != 0) {
+    if (!g_fullRecord && msync(mmapAddr_, mmapSize_, MS_SYNC) != 0) {
+        HILOG_BASE_WARN(LOG_CORE, "Cache file msync failed, errno=%d", errno);
         return false;
     }
     UnmapMemory();
-    if (currentFileFd_ >= 0 && !ReturnCurrentCacheFile()) {
-        return false;
+    reserved_.store(DATA_SIZE_HEADER_LEN, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> flk(fileMutex_);
+        if (currentFileFd_ >= 0 && !ReturnCurrentCacheFile()) {
+            HILOG_BASE_WARN(LOG_CORE, "READY handoff failed, index=%u fd=%d",
+                currentFileIndex_, currentFileFd_);
+            return false;
+        }
     }
     return NotifyStopEvent();
 }
 
 bool CacheFileWriter::NotifyStopEvent()
 {
-    return NotifyFileEvent(INVALID_CACHE_FILE_INDEX, CACHE_FILE_STOP, -1);
+    std::lock_guard<std::mutex> lock(stopEventMutex_);
+    if (stopEventSent_.load(std::memory_order_acquire)) {
+        return true;
+    }
+    if (!NotifyFileEvent(INVALID_CACHE_FILE_INDEX, CACHE_FILE_STOP, -1)) {
+        return false;
+    }
+    stopEventSent_.store(true, std::memory_order_release);
+    return true;
 }
 
 bool CacheFileWriter::ReturnCurrentCacheFile()
@@ -328,48 +556,104 @@ bool CacheFileWriter::SwitchToNextCacheFile()
 
 bool CacheFileWriter::WaitForNextCacheFile()
 {
+    // Release fileMutex_ while sleeping so AddCacheFile can replenish fds.
     auto start = std::chrono::steady_clock::now();
     while (!stopModeEnabled_ &&
         std::chrono::steady_clock::now() - start < WAIT_NEXT_CACHE_FILE_TIMEOUT) {
-        if (SwitchToNextCacheFile()) {
-            return true;
+        {
+            std::lock_guard<std::mutex> flk(fileMutex_);
+            if (SwitchToNextCacheFile()) {
+                return true;
+            }
         }
         std::this_thread::sleep_for(WAIT_NEXT_CACHE_FILE_INTERVAL);
     }
+    std::lock_guard<std::mutex> flk(fileMutex_);
     return SwitchToNextCacheFile();
 }
 
+// Flush and rotate after all active writers have drained.
 bool CacheFileWriter::FlushMemoryCacheToFile()
 {
-    if (writeOffset_ <= DATA_SIZE_HEADER_LEN) {
+    if (mmapAddr_ == nullptr) {
+        {
+            std::lock_guard<std::mutex> flk(fileMutex_);
+            if (currentFileFd_ >= 0 && !ReturnCurrentCacheFile()) {
+                return false;
+            }
+        }
+        return WaitForNextCacheFile();
+    }
+    uint32_t committed = reserved_.load(std::memory_order_acquire);
+    if (committed <= DATA_SIZE_HEADER_LEN) {
         return true;
     }
-    if (!EnsureWritableCacheFile()) {
-        return false;
-    }
-    if (isCacheFileEnded_) {
+    if (isCacheFileEnded_.load(std::memory_order_acquire)) {
         return FlushEndedCacheFile();
     }
     UpdateDataSizeHeader();
-    if (msync(mmapAddr_, mmapSize_, MS_ASYNC) != 0) {
+    if (!g_fullRecord && msync(mmapAddr_, mmapSize_, MS_SYNC) != 0) {
+        HILOG_BASE_WARN(LOG_CORE, "Cache file msync failed, errno=%d", errno);
         return false;
     }
     UnmapMemory();
-    if (!ReturnCurrentCacheFile() || !WaitForNextCacheFile()) {
-        return false;
+    // The old mapping is closed; its fd can be handed off again if the callback fails.
+    reserved_.store(DATA_SIZE_HEADER_LEN, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> flk(fileMutex_);
+        if (!ReturnCurrentCacheFile()) {
+            return false;
+        }
     }
-    return true;
+    return WaitForNextCacheFile();
 }
 
+void CacheFileWriter::FlushThreadLoop()
+{
+    (void)pthread_setname_np(pthread_self(), "CacheFileFlush");
+    while (!flushExitRequested_.load(std::memory_order_acquire)) {
+        {
+            std::unique_lock<std::mutex> cvlk(cvMutex_);
+            flushCv_.wait(cvlk, [this] {
+                return bufferFull_.load(std::memory_order_acquire) ||
+                       flushExitRequested_.load(std::memory_order_acquire);
+            });
+            if (!bufferFull_.load(std::memory_order_acquire)) {
+                continue;
+            }
+        }
+        DoFlushAndRotate();
+        if (flushExitRequested_.load(std::memory_order_acquire)) {
+            break;
+        }
+    }
+}
+
+void CacheFileWriter::DoFlushAndRotate()
+{
+    std::lock_guard<std::mutex> rotationLock(rotationMutex_);
+    {
+        std::lock_guard<std::mutex> stateLock(cvMutex_);
+        draining_.store(true, std::memory_order_release);
+    }
+    // Prevent any flush-thread logging or IPC re-entry from waiting on its own drain.
+    g_flushRotateTid.store(gettid(), std::memory_order_release);
+    if (WaitForWritersIdle()) {
+        (void)FlushMemoryCacheToFile();
+    }
+    // A failed rotation remains retryable; never discard state or stop later writes.
+    {
+        std::lock_guard<std::mutex> stateLock(cvMutex_);
+        draining_.store(false, std::memory_order_release);
+        bufferFull_.store(false, std::memory_order_release);
+    }
+    g_flushRotateTid.store(0, std::memory_order_release);
+    bufferReadyCv_.notify_all();
+}
+
+// fullRecord mode skips msync; data is flushed to the file by munmap at rotation / end.
 bool CacheFileWriter::Flush()
 {
-    std::lock_guard<std::mutex> lock(writeMutex_);
-    if (mmapAddr_ == nullptr || writeOffset_ <= DATA_SIZE_HEADER_LEN) {
-        return true;
-    }
-    if (msync(mmapAddr_, mmapSize_, MS_ASYNC) != 0) {
-        return false;
-    }
     return true;
 }
 
@@ -437,7 +721,7 @@ void CacheFileWriter::AdaptiveWait(uint32_t delayNs)
                 break;
             }
             // volatile屏障避免编译优化
-            for (volatile int i = 0; i < BACKPRESSURE_VOLATILE_SIZE; ++i);
+            for (volatile uint32_t i = 0; i < BACKPRESSURE_VOLATILE_SIZE; ++i) {}
         }
     }
 }

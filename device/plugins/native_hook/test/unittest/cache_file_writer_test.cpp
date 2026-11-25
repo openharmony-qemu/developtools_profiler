@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <thread>
@@ -115,7 +116,7 @@ HWTEST_F(CacheFileWriterTest, AddCacheFileAndWrite, TestSize.Level0)
     ASSERT_TRUE(writer.Write(data, sizeof(data)));
     ASSERT_TRUE(writer.Flush());
     EXPECT_GE(writer.currentFileFd_, 0);
-    EXPECT_EQ(writer.fileRecordCount_, 1u);
+    EXPECT_EQ(writer.fileRecordCount_.load(), 1u);
     EXPECT_FALSE(FinalizeAndRead(writer).empty());
 }
 
@@ -155,6 +156,62 @@ HWTEST_F(CacheFileWriterTest, RotateReturnsReadyFd, TestSize.Level0)
     writer.Prepare(nullptr);
 }
 
+HWTEST_F(CacheFileWriterTest, BufferFullRotatesViaFlushThread, TestSize.Level0)
+{
+    std::vector<FileEventRecord> events;
+    CacheFileWriter writer(1);
+    writer.Prepare([&events](uint16_t fileIndex, uint16_t eventType, int fd) {
+        FileEventRecord record = {fileIndex, eventType, -1};
+        if (fd >= 0) {
+            record.dupFd = dup(fd);
+        }
+        events.push_back(record);
+        return true;
+    });
+    ASSERT_TRUE(writer.AddCacheFile(0, CreateAnonCacheFd()));
+    ASSERT_TRUE(writer.AddCacheFile(1, CreateAnonCacheFd()));
+    uint8_t data[TEST_DATA_SIZE] = {0x5A};
+    ASSERT_TRUE(writer.Write(data, sizeof(data)));
+    {
+        std::lock_guard<std::mutex> lock(writer.fileMutex_);
+        writer.mmapSize_ = writer.reserved_.load() + sizeof(uint32_t) + TEST_DATA_SIZE / 2;
+    }
+    ASSERT_TRUE(writer.Write(data, sizeof(data)));
+    EXPECT_EQ(writer.currentFileIndex_, 1);
+    EXPECT_EQ(writer.reserved_.load(), DATA_SIZE_HEADER_LEN + sizeof(uint32_t) + TEST_DATA_SIZE);
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0].eventType, CACHE_FILE_READY);
+    EXPECT_EQ(events[0].fileIndex, 0);
+    std::string content = ReadAll(events[0].dupFd);
+    EXPECT_EQ(content.size(), sizeof(uint32_t) + TEST_DATA_SIZE);
+    EXPECT_EQ(content[sizeof(uint32_t)], static_cast<char>(0x5A));
+    close(events[0].dupFd);
+    writer.Prepare(nullptr);
+}
+
+HWTEST_F(CacheFileWriterTest, DelayedRotationPreservesCurrentRecord, TestSize.Level0)
+{
+    CacheFileWriter writer(1);
+    writer.Prepare(nullptr);
+    ASSERT_TRUE(writer.AddCacheFile(0, CreateAnonCacheFd()));
+    uint8_t data[TEST_DATA_SIZE] = {0x5A};
+    ASSERT_TRUE(writer.Write(data, sizeof(data)));
+    {
+        std::lock_guard<std::mutex> lock(writer.fileMutex_);
+        writer.mmapSize_ = writer.reserved_.load() + sizeof(uint32_t) + TEST_DATA_SIZE / 2;
+    }
+    constexpr auto replenishDelay = std::chrono::milliseconds(1500);
+    std::thread replenish([&writer, replenishDelay] {
+        std::this_thread::sleep_for(replenishDelay);
+        EXPECT_TRUE(writer.AddCacheFile(1, CreateAnonCacheFd()));
+    });
+    EXPECT_TRUE(writer.Write(data, sizeof(data)));
+    replenish.join();
+    EXPECT_EQ(writer.currentFileIndex_, 1);
+    EXPECT_EQ(writer.droppedRecordCount_.load(), 0u);
+    writer.Prepare(nullptr);
+}
+
 HWTEST_F(CacheFileWriterTest, StopModeFlushStillReturnsFile, TestSize.Level0)
 {
     std::vector<FileEventRecord> events;
@@ -179,6 +236,24 @@ HWTEST_F(CacheFileWriterTest, StopModeFlushStillReturnsFile, TestSize.Level0)
     EXPECT_EQ(events[0].fileIndex, 0);
     EXPECT_FALSE(ReadAll(events[0].dupFd).empty());
     close(events[0].dupFd);
+    writer.Prepare(nullptr);
+}
+
+HWTEST_F(CacheFileWriterTest, EnterStopModeAllowsFinalWrite, TestSize.Level0)
+{
+    CacheFileWriter writer(1);
+    writer.Prepare(nullptr);
+    ASSERT_TRUE(writer.AddCacheFile(0, CreateAnonCacheFd()));
+    ASSERT_TRUE(writer.AddCacheFile(1, CreateAnonCacheFd()));
+    uint8_t data[TEST_DATA_SIZE] = {0x5A};
+    ASSERT_TRUE(writer.Write(data, sizeof(data)));
+    {
+        std::lock_guard<std::mutex> lock(writer.fileMutex_);
+        writer.mmapSize_ = writer.reserved_.load() + sizeof(uint32_t) + TEST_DATA_SIZE / 2;
+    }
+    writer.EnterStopMode();
+    EXPECT_TRUE(writer.Write(data, sizeof(data)));
+    EXPECT_EQ(writer.currentFileIndex_, 1);
     writer.Prepare(nullptr);
 }
 
@@ -691,7 +766,7 @@ HWTEST_F(CacheFileWriterTest, MapFileToMemoryCreatesFileMapping, TestSize.Level0
     ASSERT_TRUE(writer.SwitchToNextCacheFile());
     ASSERT_TRUE(writer.mmapAddr_ != nullptr);
     EXPECT_EQ(writer.mmapSize_, MMAP_FILE_SIZE);
-    EXPECT_EQ(writer.writeOffset_, DATA_SIZE_HEADER_LEN);
+    EXPECT_EQ(writer.reserved_.load(), DATA_SIZE_HEADER_LEN);
     struct stat st = {};
     EXPECT_EQ(fstat(writer.currentFileFd_, &st), 0);
     EXPECT_EQ(static_cast<uint64_t>(st.st_size), MMAP_FILE_SIZE);
@@ -702,20 +777,18 @@ HWTEST_F(CacheFileWriterTest, MapFileToMemoryCreatesFileMapping, TestSize.Level0
     writer.Prepare(nullptr);
 }
 
-HWTEST_F(CacheFileWriterTest, WriteWithExtraDataRollsBackOnPartialCopy, TestSize.Level0)
+HWTEST_F(CacheFileWriterTest, WriteWithExtraDataOverflowKeepsCursor, TestSize.Level0)
 {
     CacheFileWriter writer(1);
     writer.Prepare(nullptr);
     ASSERT_TRUE(writer.AddCacheFile(0, CreateAnonCacheFd()));
     ASSERT_TRUE(writer.SwitchToNextCacheFile());
-    // Shrink the reported mapping size so a later segment overflows the bounds
-    // check after the length prefix and header have already been copied.
     writer.mmapSize_ = DATA_SIZE_HEADER_LEN + sizeof(uint32_t) + 8 + 2;
     uint8_t header[8] = {1, 2, 3, 4, 5, 6, 7, 8};
     uint8_t payload[4] = {9, 10, 11, 12};
     EXPECT_FALSE(writer.WriteWithExtraData(header, sizeof(header), payload, sizeof(payload),
         nullptr, 0, nullptr, 0));
-    EXPECT_EQ(writer.writeOffset_, DATA_SIZE_HEADER_LEN);
+    EXPECT_EQ(writer.reserved_.load(), DATA_SIZE_HEADER_LEN);
 }
 
 /*
@@ -758,7 +831,7 @@ HWTEST_F(CacheFileWriterTest, UpdateDataSizeHeaderGuard, TestSize.Level0)
     CacheFileWriter writer(1);
     writer.Prepare(nullptr);
     writer.UpdateDataSizeHeader();
-    EXPECT_EQ(writer.writeOffset_, 0u);
+    EXPECT_EQ(writer.reserved_.load(), DATA_SIZE_HEADER_LEN);
 
     ASSERT_TRUE(writer.AddCacheFile(0, CreateAnonCacheFd()));
     ASSERT_TRUE(writer.SwitchToNextCacheFile());
@@ -780,8 +853,9 @@ HWTEST_F(CacheFileWriterTest, PrepareRecordWriteRejectsZeroTotalSize, TestSize.L
     writer.Prepare(nullptr);
     ASSERT_TRUE(writer.AddCacheFile(0, CreateAnonCacheFd()));
     ASSERT_TRUE(writer.SwitchToNextCacheFile());
-    EXPECT_FALSE(writer.PrepareRecordWrite(0, sizeof(uint32_t)));
-    EXPECT_EQ(writer.writeOffset_, DATA_SIZE_HEADER_LEN);
+    uint32_t outOff = 0;
+    EXPECT_FALSE(writer.PrepareRecordWrite(0, sizeof(uint32_t), outOff));
+    EXPECT_EQ(writer.reserved_.load(), DATA_SIZE_HEADER_LEN);
     writer.Prepare(nullptr);
 }
 
@@ -794,35 +868,210 @@ HWTEST_F(CacheFileWriterTest, PrepareRecordWriteRejectsWithoutWritableFile, Test
 {
     CacheFileWriter writer(1);
     writer.Prepare(nullptr);
-    EXPECT_FALSE(writer.PrepareRecordWrite(TEST_DATA_SIZE, sizeof(uint32_t) + TEST_DATA_SIZE));
-    EXPECT_EQ(writer.writeOffset_, 0u);
+    uint32_t outOff = 0;
+    EXPECT_FALSE(writer.PrepareRecordWrite(TEST_DATA_SIZE, sizeof(uint32_t) + TEST_DATA_SIZE, outOff));
+    EXPECT_EQ(writer.reserved_.load(), DATA_SIZE_HEADER_LEN);
+    EXPECT_EQ(writer.droppedRecordCount_.load(), 1u);
+}
+
+static void WriteRecordsRepeatedly(CacheFileWriter& writer, int count, std::atomic<int>& okCount)
+{
+    uint8_t data[TEST_DATA_SIZE] = {0x5A};
+    for (int i = 0; i < count; ++i) {
+        if (writer.Write(data, sizeof(data))) {
+            okCount.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
 }
 
 /*
- * @tc.name: FinishRecordWriteRollbackAndCount
- * @tc.desc: test FinishRecordWrite rolls back offset on failure and counts record on success.
+ * @tc.name: ConcurrentWritesDoNotInterleave
+ * @tc.desc: multiple hook threads write contiguous records and advance the cursor correctly
  * @tc.type: FUNC
  */
-HWTEST_F(CacheFileWriterTest, FinishRecordWriteRollbackAndCount, TestSize.Level0)
+HWTEST_F(CacheFileWriterTest, ConcurrentWritesDoNotInterleave, TestSize.Level0)
+{
+    CacheFileWriter writer(1);
+    writer.Prepare(nullptr);
+    ASSERT_TRUE(writer.AddCacheFile(0, CreateAnonCacheFd()));
+    constexpr int threadCount = 8;
+    constexpr int perThread = 200;
+    std::vector<std::thread> threads;
+    std::atomic<int> okCount{0};
+    for (int t = 0; t < threadCount; ++t) {
+        threads.emplace_back(WriteRecordsRepeatedly, std::ref(writer), perThread, std::ref(okCount));
+    }
+    for (auto& th : threads) {
+        th.join();
+    }
+    EXPECT_EQ(okCount.load(), threadCount * perThread);
+    EXPECT_EQ(writer.fileRecordCount_.load(), static_cast<uint32_t>(threadCount * perThread));
+    uint32_t expected = DATA_SIZE_HEADER_LEN +
+        static_cast<uint32_t>(threadCount * perThread * (sizeof(uint32_t) + TEST_DATA_SIZE));
+    EXPECT_EQ(writer.reserved_.load(), expected);
+    writer.Prepare(nullptr);
+}
+
+/*
+ * @tc.name: FlushCallbackMallocReentryNoDeadlock
+ * @tc.desc: the file event callback mallocs (simulating IPC internals re-entering the hook);
+ *           the flush thread must not deadlock against writers, and writes must still succeed.
+ * @tc.type: FUNC
+ */
+HWTEST_F(CacheFileWriterTest, FlushCallbackMallocReentryNoDeadlock, TestSize.Level0)
+{
+    std::vector<FileEventRecord> events;
+    CacheFileWriter writer(1);
+    writer.Prepare([&events, &writer](uint16_t fileIndex, uint16_t eventType, int fd) {
+        FileEventRecord record = {fileIndex, eventType, -1};
+        if (fd >= 0) {
+            record.dupFd = dup(fd);
+        }
+        events.push_back(record);
+        void* p = malloc(64);
+        if (p != nullptr) {
+            free(p);
+        }
+        return true;
+    });
+    ASSERT_TRUE(writer.AddCacheFile(0, CreateAnonCacheFd()));
+    ASSERT_TRUE(writer.AddCacheFile(1, CreateAnonCacheFd()));
+    uint8_t data[TEST_DATA_SIZE] = {0x5A};
+    ASSERT_TRUE(writer.Write(data, sizeof(data)));
+    {
+        std::lock_guard<std::mutex> lock(writer.fileMutex_);
+        writer.mmapSize_ = DATA_SIZE_HEADER_LEN + sizeof(uint32_t) + TEST_DATA_SIZE + 8;
+    }
+    ASSERT_TRUE(writer.Write(data, sizeof(data)));
+    EXPECT_FALSE(events.empty());
+    for (auto& ev : events) {
+        if (ev.dupFd >= 0) {
+            close(ev.dupFd);
+        }
+    }
+    writer.Prepare(nullptr);
+}
+
+HWTEST_F(CacheFileWriterTest, RotationDrainTimeoutKeepsMapping, TestSize.Level0)
 {
     CacheFileWriter writer(1);
     writer.Prepare(nullptr);
     ASSERT_TRUE(writer.AddCacheFile(0, CreateAnonCacheFd()));
     ASSERT_TRUE(writer.SwitchToNextCacheFile());
-    constexpr size_t incomingSize = sizeof(uint32_t) + TEST_DATA_SIZE;
-
-    size_t rollbackOffset = writer.writeOffset_;
-    EXPECT_FALSE(writer.FinishRecordWrite(false, rollbackOffset, incomingSize));
-    EXPECT_EQ(writer.writeOffset_, rollbackOffset);
-    EXPECT_EQ(writer.fileRecordCount_, 0u);
-
     uint8_t data[TEST_DATA_SIZE] = {0x5A};
-    uint32_t totalSize = TEST_DATA_SIZE;
-    ASSERT_TRUE(writer.WriteToMemoryCache(&totalSize, sizeof(totalSize)));
-    ASSERT_TRUE(writer.WriteToMemoryCache(data, sizeof(data)));
-    EXPECT_TRUE(writer.FinishRecordWrite(true, rollbackOffset, incomingSize));
-    EXPECT_EQ(writer.writeOffset_, rollbackOffset + incomingSize);
-    EXPECT_EQ(writer.fileRecordCount_, 1u);
+    ASSERT_TRUE(writer.Write(data, sizeof(data)));
+    uint8_t* mappedAddr = writer.mmapAddr_;
+    uint32_t oldReserved = writer.reserved_.load();
+    writer.activeWriters_.store(1, std::memory_order_release);
+    writer.DoFlushAndRotate();
+    EXPECT_EQ(writer.mmapAddr_, mappedAddr);
+    EXPECT_EQ(writer.reserved_.load(), oldReserved);
+    EXPECT_FALSE(writer.draining_.load());
+    EXPECT_FALSE(writer.stopModeEnabled_.load());
+    writer.activeWriters_.store(0, std::memory_order_release);
+}
+
+HWTEST_F(CacheFileWriterTest, EndDrainTimeoutCanBeRetried, TestSize.Level0)
+{
+    CacheFileWriter writer(1);
+    writer.Prepare(nullptr);
+    ASSERT_TRUE(writer.AddCacheFile(0, CreateAnonCacheFd()));
+    ASSERT_TRUE(writer.SwitchToNextCacheFile());
+    uint8_t data[TEST_DATA_SIZE] = {0x5A};
+    ASSERT_TRUE(writer.Write(data, sizeof(data)));
+    uint8_t* mappedAddr = writer.mmapAddr_;
+    writer.activeWriters_.store(1, std::memory_order_release);
+    writer.stopModeEnabled_.store(true, std::memory_order_release);
+    writer.SetCacheFileWriterEnd();
+    EXPECT_EQ(writer.mmapAddr_, mappedAddr);
+    EXPECT_FALSE(writer.isCacheFileEnded_.load());
+    writer.activeWriters_.store(0, std::memory_order_release);
+    writer.SetCacheFileWriterEnd();
+    EXPECT_EQ(writer.mmapAddr_, nullptr);
+    EXPECT_TRUE(writer.isCacheFileEnded_.load());
+}
+
+HWTEST_F(CacheFileWriterTest, RotationFailuresAllowLaterWrites, TestSize.Level0)
+{
+    std::atomic<int> readyCalls{0};
+    CacheFileWriter writer(1);
+    writer.Prepare([&readyCalls](uint16_t fileIndex, uint16_t eventType, int fd) {
+        (void)fileIndex;
+        (void)fd;
+        return eventType != CACHE_FILE_READY || readyCalls.fetch_add(1) > 0;
+    });
+    ASSERT_TRUE(writer.AddCacheFile(0, CreateAnonCacheFd()));
+    uint8_t data[TEST_DATA_SIZE] = {0x5A};
+    ASSERT_TRUE(writer.Write(data, sizeof(data)));
+    writer.DoFlushAndRotate();
+    EXPECT_GE(writer.currentFileFd_, 0);
+    EXPECT_EQ(writer.reserved_.load(), DATA_SIZE_HEADER_LEN);
+    EXPECT_FALSE(writer.stopModeEnabled_.load());
+    writer.DoFlushAndRotate();
+    EXPECT_EQ(writer.currentFileFd_, -1);
+    EXPECT_EQ(writer.mmapAddr_, nullptr);
+    EXPECT_FALSE(writer.stopModeEnabled_.load());
+    ASSERT_TRUE(writer.AddCacheFile(1, CreateAnonCacheFd()));
+    EXPECT_TRUE(writer.Write(data, sizeof(data)));
+    EXPECT_EQ(writer.currentFileIndex_, 1);
+    EXPECT_FALSE(writer.stopModeEnabled_.load());
+    writer.Prepare(nullptr);
+}
+
+HWTEST_F(CacheFileWriterTest, EndReadyFailureCanBeRetried, TestSize.Level0)
+{
+    std::vector<uint16_t> events;
+    CacheFileWriter writer(1);
+    writer.Prepare([&events](uint16_t fileIndex, uint16_t eventType, int fd) {
+        (void)fileIndex;
+        (void)fd;
+        events.push_back(eventType);
+        return eventType != CACHE_FILE_READY || events.size() > 1;
+    });
+    ASSERT_TRUE(writer.AddCacheFile(0, CreateAnonCacheFd()));
+    uint8_t data[TEST_DATA_SIZE] = {0x5A};
+    ASSERT_TRUE(writer.Write(data, sizeof(data)));
+    writer.SetCacheFileWriterEnd();
+    EXPECT_FALSE(writer.isCacheFileEnded_.load());
+    EXPECT_FALSE(writer.stopEventSent_.load());
+    EXPECT_GE(writer.currentFileFd_, 0);
+    writer.SetCacheFileWriterEnd();
+    EXPECT_TRUE(writer.isCacheFileEnded_.load());
+    EXPECT_TRUE(writer.stopEventSent_.load());
+    EXPECT_EQ(writer.currentFileFd_, -1);
+    ASSERT_EQ(events.size(), 3u);
+    EXPECT_EQ(events[0], CACHE_FILE_READY);
+    EXPECT_EQ(events[1], CACHE_FILE_READY);
+    EXPECT_EQ(events[2], CACHE_FILE_STOP);
+    writer.Prepare(nullptr);
+}
+
+HWTEST_F(CacheFileWriterTest, EndStopFailureCanBeRetried, TestSize.Level0)
+{
+    int readyCalls = 0;
+    int stopCalls = 0;
+    CacheFileWriter writer(1);
+    writer.Prepare([&readyCalls, &stopCalls](uint16_t fileIndex, uint16_t eventType, int fd) {
+        (void)fileIndex;
+        (void)fd;
+        if (eventType == CACHE_FILE_READY) {
+            ++readyCalls;
+            return true;
+        }
+        ++stopCalls;
+        return stopCalls > 1;
+    });
+    ASSERT_TRUE(writer.AddCacheFile(0, CreateAnonCacheFd()));
+    uint8_t data[TEST_DATA_SIZE] = {0x5A};
+    ASSERT_TRUE(writer.Write(data, sizeof(data)));
+    writer.SetCacheFileWriterEnd();
+    EXPECT_FALSE(writer.isCacheFileEnded_.load());
+    EXPECT_FALSE(writer.stopEventSent_.load());
+    writer.SetCacheFileWriterEnd();
+    EXPECT_TRUE(writer.isCacheFileEnded_.load());
+    EXPECT_TRUE(writer.stopEventSent_.load());
+    EXPECT_EQ(readyCalls, 1);
+    EXPECT_EQ(stopCalls, 2);
     writer.Prepare(nullptr);
 }
 } // namespace

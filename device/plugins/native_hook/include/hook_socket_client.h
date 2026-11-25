@@ -21,6 +21,7 @@
 #include "stack_writer.h"
 
 #include <atomic>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -68,6 +69,7 @@ public:
 
 private:
     void HandleFileCacheMode(SocketContext &context);
+    bool SendCacheFileEvent(uint16_t fileIndex, uint16_t eventType, int fd);
     bool HandleFileCacheMsg(SocketContext &context, const HookCacheFileMsg& cacheFileMsg);
     bool HandleBackpressureState(SocketContext &context, const int8_t *buf, uint32_t size);
     bool HandleSimplifiedMemConfigChanged(SocketContext &context, const int8_t *buf, uint32_t size);
@@ -106,6 +108,8 @@ private:
     uint32_t sampleInterval_ = 0;
     std::atomic<bool> connectState_ = false;
     std::atomic<bool> stopRequested_ = false;
+    std::mutex sendMutex_;
+    uint16_t readyHeaderFileIndex_ = INVALID_CACHE_FILE_INDEX;
     uint64_t asyncFlagBackup_ = 0;
     bool asyncFlagConfigured_ = false;
 

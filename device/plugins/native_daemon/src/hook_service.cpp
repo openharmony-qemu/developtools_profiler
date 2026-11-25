@@ -17,6 +17,7 @@
 
 #include "hook_manager.h"
 #include <cinttypes>
+#include <sys/socket.h>
 #include <unistd.h>
 #include "common.h"
 #include "logging.h"
@@ -50,9 +51,16 @@ bool HookService::SendFileCacheFd(SocketContext &context, int32_t pid, uint16_t 
         ret = context.SendHookConfig(reinterpret_cast<uint8_t*>(&cacheFileMsg), sizeof(cacheFileMsg)) &&
             context.SendFileDescriptor(cacheFd);
     }
+    if (!ret) {
+        PROFILER_LOG_ERROR(LOG_CORE, "SendFileCacheFd failed to deliver data fd %d, pid:%d index:%u",
+            cacheFd, pid, fileIndex);
+        close(cacheFd);
+        shutdown(context.GetSocketHandle(), SHUT_RDWR);
+        return false;
+    }
     hookMgr_->RotateCacheFdOnReturn(pid, fileIndex, cacheFd);
     close(cacheFd);
-    return ret;
+    return true;
 }
 
 bool HookService::SendInitialFileCacheFds(SocketContext &context, int32_t pid, const std::string& name)
@@ -66,12 +74,15 @@ bool HookService::SendInitialFileCacheFds(SocketContext &context, int32_t pid, c
             return false;
         }
         bool ret = context.SendFileDescriptor(cacheFd);
-        hookMgr_->SaveInitialCacheFds(pid, fileIndex, cacheFd);
-        close(cacheFd);
         if (!ret) {
-            PROFILER_LOG_ERROR(LOG_CORE, "SendInitialFileCacheFds failed, pid:%d index:%u", pid, fileIndex);
+            PROFILER_LOG_ERROR(LOG_CORE, "SendInitialFileCacheFds lost data fd %d, pid:%d index:%u",
+                cacheFd, pid, fileIndex);
+            close(cacheFd);
+            shutdown(context.GetSocketHandle(), SHUT_RDWR);
             return false;
         }
+        hookMgr_->SaveInitialCacheFds(pid, fileIndex, cacheFd);
+        close(cacheFd);
     }
     return true;
 }
@@ -505,8 +516,17 @@ void HookService::ReceiveCacheFileMsg(SocketContext &context, const int8_t *buf)
     std::lock_guard<std::mutex> lock(mtx_);
     if (cacheFileMsg.msgType == CACHE_FILE_READY) {
         int cacheFd = context.ReceiveFileDiscriptor();
+        if (cacheFd < 0) {
+            PROFILER_LOG_ERROR(LOG_CORE, "ReceiveCacheFileMsg lost data fd, pid:%d index:%u",
+                cacheFileMsg.hookPid, cacheFileMsg.fileIndex);
+            shutdown(context.GetSocketHandle(), SHUT_RDWR);
+            return;
+        }
         if (!hookMgr_->HandleCachedFileFdByPid(cacheFileMsg.hookPid, cacheFd, cacheFileMsg.fileIndex)) {
+            PROFILER_LOG_ERROR(LOG_CORE, "ReceiveCacheFileMsg failed to queue data fd %d, pid:%d index:%u",
+                cacheFd, cacheFileMsg.hookPid, cacheFileMsg.fileIndex);
             close(cacheFd);
+            shutdown(context.GetSocketHandle(), SHUT_RDWR);
             return;
         }
         PROFILER_LOG_INFO(LOG_CORE, "ReceiveCacheFileMsg pid:%d ready index %u",

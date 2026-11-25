@@ -2577,6 +2577,7 @@ HWTEST_F(StackPreprocessTest, ResolveDmaSizeKeepsClientResolvedSizeTest, TestSiz
 {
     NativeHookConfig hookConfig;
     hookConfig.set_filter_size(1024);
+    hookConfig.set_full_analysis_enable(true);
     StackPreprocess preprocess(nullptr, hookConfig, 0);
 
     constexpr uint32_t testPid = 1234;

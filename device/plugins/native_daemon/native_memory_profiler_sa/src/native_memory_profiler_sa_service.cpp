@@ -117,9 +117,45 @@ bool SendFileCacheFd(SocketContext &context, HookManager& hookMgr, int32_t pid, 
     bool ret = context.SendHookConfig(reinterpret_cast<uint8_t*>(&cacheFileMsg), sizeof(cacheFileMsg)) &&
         context.SendFileDescriptor(cacheFd);
     sendLock.unlock();
+    if (!ret) {
+        PROFILER_LOG_ERROR(LOG_CORE, "SendFileCacheFd failed to deliver data fd %d, pid:%d index:%u",
+            cacheFd, pid, fileIndex);
+        close(cacheFd);
+        shutdown(context.GetSocketHandle(), SHUT_RDWR);
+        return false;
+    }
     hookMgr.RotateCacheFdOnReturn(pid, fileIndex, cacheFd);
     close(cacheFd);
-    return ret;
+    return true;
+}
+
+bool HandleReadyCacheFileMsg(SocketContext& context, HookManager& hookMgr,
+    const HookCacheFileMsg& cacheFileMsg)
+{
+    int cacheFd = context.ReceiveFileDiscriptor();
+    if (cacheFd < 0) {
+        PROFILER_LOG_ERROR(LOG_CORE, "ReceiveCacheFileMsg lost data fd, pid:%d index:%u",
+            cacheFileMsg.hookPid, cacheFileMsg.fileIndex);
+        shutdown(context.GetSocketHandle(), SHUT_RDWR);
+        return false;
+    }
+    PROFILER_LOG_INFO(LOG_CORE, "ReceiveCacheFileMsg pid:%d index %u",
+        cacheFileMsg.hookPid, cacheFileMsg.fileIndex);
+    if (!hookMgr.HandleCachedFileFdByPid(cacheFileMsg.hookPid, cacheFd, cacheFileMsg.fileIndex)) {
+        PROFILER_LOG_ERROR(LOG_CORE, "ReceiveCacheFileMsg failed to queue data fd %d", cacheFd);
+        close(cacheFd);
+        shutdown(context.GetSocketHandle(), SHUT_RDWR);
+        return false;
+    }
+    if (!hookMgr.IsCacheFileStopRequested(cacheFileMsg.hookPid)) {
+        if (!SendFileCacheFd(context, hookMgr, cacheFileMsg.hookPid, cacheFileMsg.fileIndex)) {
+            PROFILER_LOG_ERROR(LOG_CORE, "ReceiveCacheFileMsg replenish fd failed");
+            return false;
+        }
+    } else {
+        hookMgr.RotateCacheFdOnReturn(cacheFileMsg.hookPid, cacheFileMsg.fileIndex, -1);
+    }
+    return true;
 }
 
 bool SendHookConfigMsg(pid_t pid, const uint8_t *msg, size_t size)
@@ -153,11 +189,15 @@ bool SendInitialFileCacheFds(SocketContext &context, HookManager& hookMgr, int32
             return false;
         }
         bool ret = context.SendFileDescriptor(cacheFd);
-        hookMgr.SaveInitialCacheFds(pid, fileIndex, cacheFd);
-        close(cacheFd);
         if (!ret) {
+            PROFILER_LOG_ERROR(LOG_CORE, "SendInitialFileCacheFds lost data fd %d, pid:%d index:%u",
+                cacheFd, pid, fileIndex);
+            close(cacheFd);
+            shutdown(context.GetSocketHandle(), SHUT_RDWR);
             return false;
         }
+        hookMgr.SaveInitialCacheFds(pid, fileIndex, cacheFd);
+        close(cacheFd);
     }
     return true;
 }
@@ -1403,23 +1443,7 @@ bool NativeMemoryProfilerSaService::ReceiveCacheFileMsg(SocketContext &context, 
         iter->second->hookMgr->GetClientConfig(clientConfig);
         if (clientConfig.enableFileCacheMode) {
             if (cacheFileMsg.msgType == CACHE_FILE_READY) {
-                int cacheFd = context.ReceiveFileDiscriptor();
-                PROFILER_LOG_INFO(LOG_CORE, "ReceiveCacheFileMsg pid:%d index %u",
-                    cacheFileMsg.hookPid, cacheFileMsg.fileIndex);
-                if (!iter->second->hookMgr->HandleCachedFileFdByPid(cacheFileMsg.hookPid,
-                    cacheFd, cacheFileMsg.fileIndex)) {
-                    close(cacheFd);
-                    return false;
-                }
-                if (!iter->second->hookMgr->IsCacheFileStopRequested(cacheFileMsg.hookPid)) {
-                    if (!SendFileCacheFd(context, *(iter->second->hookMgr), cacheFileMsg.hookPid,
-                        cacheFileMsg.fileIndex)) {
-                        PROFILER_LOG_ERROR(LOG_CORE, "ReceiveCacheFileMsg replenish fd failed");
-                        return false;
-                    }
-                } else {
-                    iter->second->hookMgr->RotateCacheFdOnReturn(cacheFileMsg.hookPid, cacheFileMsg.fileIndex, -1);
-                }
+                return HandleReadyCacheFileMsg(context, *(iter->second->hookMgr), cacheFileMsg);
             } else if (cacheFileMsg.msgType == CACHE_FILE_STOP) {
                 return iter->second->hookMgr->HandleCacheFileStopByPid(cacheFileMsg.hookPid);
             }

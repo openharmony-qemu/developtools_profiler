@@ -25,6 +25,7 @@
 #include "musl_preinit_common.h"
 #include "sampling.h"
 #include <unistd.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <fcntl.h>
@@ -142,9 +143,43 @@ bool HookSocketClient::Connect(const std::string addrname)
         return false;
     }
 
+    std::lock_guard<std::mutex> sendLock(sendMutex_);
     if (!unixSocketClient_->SendHookConfig(reinterpret_cast<uint8_t *>(&pid_), sizeof(pid_))) {
         return false;
     }
+    return true;
+}
+
+bool HookSocketClient::SendCacheFileEvent(uint16_t fileIndex, uint16_t eventType, int fd)
+{
+    std::lock_guard<std::mutex> sendLock(sendMutex_);
+    if (unixSocketClient_ == nullptr) {
+        return false;
+    }
+    HookCacheFileMsg cacheFileMsg(pid_, fileIndex, eventType);
+    if (eventType != CACHE_FILE_READY) {
+        bool sent = unixSocketClient_->SendHookConfig(reinterpret_cast<uint8_t *>(&cacheFileMsg),
+            sizeof(cacheFileMsg));
+        if (!sent) {
+            HILOG_BASE_ERROR(LOG_CORE, "SendCacheFileEvent failed to send event %u", eventType);
+            (void)shutdown(unixSocketClient_->GetSocketHandle(), SHUT_RDWR);
+        }
+        return sent;
+    }
+    if (readyHeaderFileIndex_ != fileIndex) {
+        if (!unixSocketClient_->SendHookConfig(reinterpret_cast<uint8_t *>(&cacheFileMsg),
+            sizeof(cacheFileMsg))) {
+            HILOG_BASE_ERROR(LOG_CORE, "SendCacheFileEvent failed to send READY header, index %u", fileIndex);
+            (void)shutdown(unixSocketClient_->GetSocketHandle(), SHUT_RDWR);
+            return false;
+        }
+        readyHeaderFileIndex_ = fileIndex;
+    }
+    if (fd < 0 || !unixSocketClient_->SendFileDescriptor(fd)) {
+        HILOG_BASE_ERROR(LOG_CORE, "SendCacheFileEvent fd handoff failed, index %u fd %d", fileIndex, fd);
+        return false;
+    }
+    readyHeaderFileIndex_ = INVALID_CACHE_FILE_INDEX;
     return true;
 }
 
@@ -154,17 +189,7 @@ void HookSocketClient::HandleFileCacheMode(SocketContext &context)
         "hook_file_cache", config_->shareMemorySize, config_->fileCacheBufferSize, -1,
         config_->isBlocked, config_->isSaMode, config_->enableFileCacheMode);
     stackWriter->PrepareCacheFileWriter([this](uint16_t fileIndex, uint16_t eventType, int fd) -> bool {
-        if (unixSocketClient_ == nullptr) {
-            return false;
-        }
-        HookCacheFileMsg cacheFileMsg(pid_, fileIndex, eventType);
-        if (!unixSocketClient_->SendHookConfig(reinterpret_cast<uint8_t *>(&cacheFileMsg), sizeof(cacheFileMsg))) {
-            return false;
-        }
-        if (eventType == CACHE_FILE_READY) {
-            return fd >= 0 && unixSocketClient_->SendFileDescriptor(fd);
-        }
-        return true;
+        return SendCacheFileEvent(fileIndex, eventType, fd);
     });
     for (uint16_t fileIndex = 0; fileIndex < FILE_CACHE_FD_COUNT; ++fileIndex) {
         int cacheFd = context.ReceiveFileDiscriptor();
@@ -273,7 +298,12 @@ bool HookSocketClient::HandleSimplifiedNmdDumpRequest(SocketContext &context)
         return false;
     }
     uint32_t cmd = DUMP_SIMP_NMD_DONE_CMD;
-    if (!unixSocketClient_->SendHookConfig(reinterpret_cast<uint8_t*>(&cmd), sizeof(cmd))) {
+    bool sendResult = false;
+    {
+        std::lock_guard<std::mutex> sendLock(sendMutex_);
+        sendResult = unixSocketClient_->SendHookConfig(reinterpret_cast<uint8_t*>(&cmd), sizeof(cmd));
+    }
+    if (!sendResult) {
         PROFILER_LOG_ERROR(LOG_CORE, "HandleSimplifiedNmdDumpRequest: failed to send cmd, errno: %d", errno);
         return false;
     }
@@ -438,6 +468,7 @@ bool HookSocketClient::ApplyClientConfig(SocketContext &context, const ClientCon
         return false;
     }
     *config_ = clientConfig;
+    g_fullRecord = config_->fullAnalysisEnable;
     EnableArkTsHookIfNeeded(config_->traceMask);
     LogReceivedConfig();
     PrepareWriters(context);
@@ -516,10 +547,8 @@ bool HookSocketClient::WriteMemLeakInfo(const std::string& data)
     }
     size_t writtenSize = 0;
     while (writtenSize < data.size()) {
-        ssize_t written = write(memLeakRecvFd_, data.data() + writtenSize, data.size() - writtenSize);
-        if (written < 0 && errno == EINTR) {
-            continue;
-        }
+        ssize_t written = TEMP_FAILURE_RETRY(write(memLeakRecvFd_, data.data() + writtenSize,
+            data.size() - writtenSize));
         if (written <= 0) {
             PROFILER_LOG_ERROR(LOG_CORE, "WriteMemLeakInfo write failed, errno=%d", errno);
             fdsan_close_with_tag(memLeakRecvFd_, PROFILER_FD_TAG);
@@ -544,7 +573,11 @@ bool HookSocketClient::SendMemLeakDone()
         return false;
     }
     uint32_t cmd = MEM_LEAK_DONE_CMD;
-    bool ret = unixSocketClient_->SendHookConfig(reinterpret_cast<uint8_t*>(&cmd), sizeof(cmd));
+    bool ret = false;
+    {
+        std::lock_guard<std::mutex> sendLock(sendMutex_);
+        ret = unixSocketClient_->SendHookConfig(reinterpret_cast<uint8_t*>(&cmd), sizeof(cmd));
+    }
     PROFILER_LOG_INFO(LOG_CORE, "SendMemLeakDone result %d", ret);
     return ret;
 }
@@ -555,8 +588,11 @@ bool HookSocketClient::SendStack(const void* data, size_t size)
         return false;
     }
 
-    if (!unixSocketClient_->SendHeartBeat()) {
-        return false;
+    {
+        std::lock_guard<std::mutex> sendLock(sendMutex_);
+        if (!unixSocketClient_->SendHeartBeat()) {
+            return false;
+        }
     }
 
     stackWriterList_[0]->WriteTimeout(data, size);
@@ -581,8 +617,13 @@ bool HookSocketClient::SendStackWithPayload(const void* data, size_t size, const
     if (!stackWriter) {
         return false;
     }
-    bool ret = stackWriter->WriteWithPayloadTimeout(data, size, payload, payloadSize,
-                                                    std::bind(&HookSocketClient::PeerIsConnected, this));
+    bool ret;
+    if (stackWriter->IsFileCacheMode()) {
+        ret = stackWriter->WriteWithPayloadTimeout(data, size, payload, payloadSize, {});
+    } else {
+        ret = stackWriter->WriteWithPayloadTimeout(data, size, payload, payloadSize,
+            std::bind(&HookSocketClient::PeerIsConnected, this));
+    }
     if (!ret && config_->isBlocked) {
         return false;
     }
@@ -608,10 +649,17 @@ bool HookSocketClient::SendStackWithExtraData(const void* data, size_t size, con
     if (!stackWriter) {
         return false;
     }
-    bool ret = stackWriter->WriteWithExtraDataTimeout(data, size, payload, payloadSize,
-        extraDataInfo.firstExtra, extraDataInfo.firstExtraSize,
-        extraDataInfo.secondExtra, extraDataInfo.secondExtraSize,
-        std::bind(&HookSocketClient::PeerIsConnected, this));
+    bool ret;
+    if (stackWriter->IsFileCacheMode()) {
+        ret = stackWriter->WriteWithExtraDataTimeout(data, size, payload, payloadSize,
+            extraDataInfo.firstExtra, extraDataInfo.firstExtraSize,
+            extraDataInfo.secondExtra, extraDataInfo.secondExtraSize, {});
+    } else {
+        ret = stackWriter->WriteWithExtraDataTimeout(data, size, payload, payloadSize,
+            extraDataInfo.firstExtra, extraDataInfo.firstExtraSize,
+            extraDataInfo.secondExtra, extraDataInfo.secondExtraSize,
+            std::bind(&HookSocketClient::PeerIsConnected, this));
+    }
     if (!ret && config_->isBlocked) {
         return false;
     }
@@ -636,12 +684,17 @@ bool HookSocketClient::SendRawData(const void* data, size_t size, int smbIndex)
     if (!stackWriter) {
         return false;
     }
-    long ret = stackWriter->WriteSync(data, size,
-                                       std::bind(&HookSocketClient::PeerIsConnected, this));
+    long ret;
+    if (stackWriter->IsFileCacheMode()) {
+        ret = stackWriter->WriteSync(data, size, {});
+    } else {
+        ret = stackWriter->WriteSync(data, size,
+            std::bind(&HookSocketClient::PeerIsConnected, this));
+    }
     if (ret <= 0 && config_->isBlocked) {
         return false;
     }
-    if (stackWriter->PrepareFlush()) {
+    if (!stackWriter->IsFileCacheMode() && stackWriter->PrepareFlush()) {
         stackWriter->Flush();
     }
     return ret > 0;
@@ -673,6 +726,7 @@ void HookSocketClient::RestoreAsyncStackType()
 {
 #ifdef __aarch64__
     if (asyncFlagConfigured_) {
+        DfxSetProfilerCacheEnabled(false);
         DfxSetAsyncStackType(asyncFlagBackup_);
         SetAsyncStackMode(MODE_LAST_STACKTRACE);
         asyncFlagConfigured_ = false;
@@ -825,6 +879,7 @@ void HookSocketClient::SetAsyncStack()
 {
 #ifdef __aarch64__
     if (config_->asyncStackEnable && config_->asyncFlag != 0) {
+        DfxSetProfilerCacheEnabled(g_fullRecord);
         asyncFlagBackup_ = DfxSetAsyncStackType(config_->asyncFlag);
         asyncFlagConfigured_ = true;
         if (config_->nestedAsyncStackEnable) {
@@ -849,10 +904,7 @@ bool HookSocketClient::WriteDataToFd(int fd, const uint8_t *data, size_t size, b
     }
     size_t writtenSize = 0;
     while (writtenSize < size) {
-        ssize_t written = write(fd, data + writtenSize, size - writtenSize);
-        if (written < 0 && errno == EINTR) {
-            continue;
-        }
+        ssize_t written = TEMP_FAILURE_RETRY(write(fd, data + writtenSize, size - writtenSize));
         if (written <= 0) {
             PROFILER_LOG_ERROR(LOG_CORE, "WriteDataToFd write failed, errno=%d", errno);
             return false;
