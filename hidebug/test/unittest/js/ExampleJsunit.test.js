@@ -1327,7 +1327,7 @@ describe("HidebugJsTest", function () {
 })
 
 describe('HidebugProfilerJsTest', function () {
-    const INVALID_PARAM = 401
+    const INVALID_PARAM = '401'
     const INVALID_MAX_DURATION = 11400411
     const INVALID_FILTER_SIZE = 11400412
     const INVALID_STACK_DEPTH = 11400413
@@ -1342,7 +1342,8 @@ describe('HidebugProfilerJsTest', function () {
             await fn()
             expect(false).assertTrue()
         } catch (e) {
-            expect(Number(e.code)).assertEqual(expectedCode)
+            expect(typeof e.code).assertEqual(typeof expectedCode)
+            expect(e.code).assertEqual(expectedCode)
         }
     }
 
@@ -1551,7 +1552,8 @@ describe('HidebugProfilerJsTest', function () {
         } catch (e) {
             console.info(`StopProfilerWithoutStart code: ${e.code}`)
             const accepted = [11400422, 11400430]
-            expect(accepted.includes(Number(e.code))).assertTrue()
+            expect(typeof e.code).assertEqual('number')
+            expect(accepted.includes(e.code)).assertTrue()
         }
         done()
     })
@@ -1568,7 +1570,7 @@ describe('HidebugProfilerJsTest', function () {
             await hidebug.stopProfiler()
         } catch (e) {
             // 401 or 11400431 here would mean local range check wrongly rejects 0
-            expect(Number(e.code) === 401 || Number(e.code) === 11400431).assertFalse()
+            expect(e.code === INVALID_PARAM || e.code === INVALID_NESTING_DEPTH).assertFalse()
         }
         done()
     })

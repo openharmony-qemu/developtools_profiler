@@ -30,6 +30,8 @@ napi_value CreateErrorMessage(napi_env env, const std::string& msg);
 
 napi_value CreateErrorMessage(napi_env env, const std::string& errCode, const std::string& msg);
 
+napi_value CreateErrorMessage(napi_env env, int32_t errCode, const std::string& msg);
+
 napi_value CreateUndefined(napi_env env);
 
 bool MatchValueType(napi_env env, napi_value value, napi_valuetype targetType);
