@@ -2570,13 +2570,14 @@ HWTEST_F(StackPreprocessTest, ResolveDmaSizeRejectsFilteredSizeTest, TestSize.Le
 
 /*
 @tc.name: ResolveDmaSizeKeepsClientResolvedSizeTest
-@tc.desc: test ResolveDmaSize keeps client-resolved size without daemon-side filtering.
+@tc.desc: test ResolveDmaSize keeps client-resolved size when full_analysis_enable is true.
 @tc.type: FUNC
 */
 HWTEST_F(StackPreprocessTest, ResolveDmaSizeKeepsClientResolvedSizeTest, TestSize.Level0)
 {
     NativeHookConfig hookConfig;
     hookConfig.set_filter_size(1024);
+    hookConfig.set_full_analysis_enable(true);
     StackPreprocess preprocess(nullptr, hookConfig, 0);
 
     constexpr uint32_t testPid = 1234;

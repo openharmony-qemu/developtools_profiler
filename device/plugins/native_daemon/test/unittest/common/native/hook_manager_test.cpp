@@ -1180,16 +1180,37 @@ HWTEST_F(HookManagerTest, GetHookpidByNSpid, TestSize.Level0)
 HWTEST_F(HookManagerTest, SendStartHookSignal, TestSize.Level0)
 {
     HookManager hookManager;
-    // success: kill to self, signal 36 ignored
-    std::signal(36, SIG_IGN);
+    // success: kill to self, signal 36 handler registered
+    std::signal(36, [](int) {});
     auto ctx = std::make_shared<HookManager::HookManagerCtx>(getpid());
     hookManager.SendStartHookSignal(ctx);
 
-    // failure: invalid pid, kill fails, SetStopTakeData called
+    // failure: invalid pid, signal handler check fails, SetStopTakeData called
     NativeHookConfig config;
     auto stackPreprocess = std::make_shared<StackPreprocess>(nullptr, config, CLOCK_REALTIME);
     auto ctx2 = std::make_shared<HookManager::HookManagerCtx>(999999999);
     ctx2->stackPreprocess = stackPreprocess;
     hookManager.SendStartHookSignal(ctx2);
+}
+
+/*
+ * @tc.name: SendStartHookSignalRetryExhausted
+ * @tc.desc: test SendStartHookSignal retries and stops when handler not registered for valid pid.
+ * @tc.type: FUNC
+ */
+HWTEST_F(HookManagerTest, SendStartHookSignalRetryExhausted, TestSize.Level0)
+{
+    HookManager hookManager;
+    // valid pid but signal 36 handler not registered, retry exhausted then SetStopTakeData called
+    std::signal(36, SIG_DFL);
+    NativeHookConfig config;
+    config.set_use_file_cache_mode(true);
+    auto stackPreprocess = std::make_shared<StackPreprocess>(nullptr, config, CLOCK_REALTIME);
+    auto ctx = std::make_shared<HookManager::HookManagerCtx>(getpid());
+    ctx->stackPreprocess = stackPreprocess;
+    hookManager.SendStartHookSignal(ctx);
+    EXPECT_TRUE(stackPreprocess->isStopTakeData_);
+    // restore handler to avoid affecting other tests
+    std::signal(36, [](int) {});
 }
 } // namespace

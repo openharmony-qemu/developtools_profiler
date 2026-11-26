@@ -14,6 +14,7 @@
  */
 
 #include <chrono>
+#include <csignal>
 #include <thread>
 #include <gtest/gtest.h>
 #include "common.h"
@@ -726,6 +727,39 @@ HWTEST_F(CommonTest, GetNSpid, TestSize.Level1)
     int32_t pid = static_cast<int32_t>(getpid());
     int32_t nspid = COMMON::GetNSpid(pid);
     EXPECT_EQ(nspid, -1);
+}
+
+/**
+ * @tc.name: CheckSignalHandlerRegistered
+ * @tc.desc: CheckSignalHandlerRegistered with invalid pid, invalid signum, registered and default signal.
+ * @tc.type: FUNC
+ */
+HWTEST_F(CommonTest, CheckSignalHandlerRegistered, TestSize.Level1)
+{
+    // invalid pid: /proc/<pid>/status does not exist
+    EXPECT_FALSE(COMMON::CheckSignalHandlerRegistered(999999999, 36));
+
+    // invalid signum: out of valid range [1, 64]
+    EXPECT_FALSE(COMMON::CheckSignalHandlerRegistered(static_cast<pid_t>(getpid()), 0));
+    EXPECT_FALSE(COMMON::CheckSignalHandlerRegistered(static_cast<pid_t>(getpid()), 65));
+
+    // valid pid, handler registered (caught)
+    pid_t pid = static_cast<pid_t>(getpid());
+    std::signal(36, [](int) {});
+    EXPECT_TRUE(COMMON::CheckSignalHandlerRegistered(pid, 36));
+
+    // valid pid, handler not registered (default disposition)
+    std::signal(36, SIG_DFL);
+    EXPECT_FALSE(COMMON::CheckSignalHandlerRegistered(pid, 36));
+
+    // boundary signum: 1 and 64 are valid signal numbers
+    std::signal(1, [](int) {});
+    EXPECT_TRUE(COMMON::CheckSignalHandlerRegistered(pid, 1));
+    std::signal(1, SIG_DFL);
+
+    std::signal(64, [](int) {});
+    EXPECT_TRUE(COMMON::CheckSignalHandlerRegistered(pid, 64));
+    std::signal(64, SIG_DFL);
 }
 
 /**

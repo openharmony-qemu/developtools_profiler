@@ -620,6 +620,53 @@ bool GetUidGidFromPid(pid_t pid, uid_t& ruid, gid_t& rgid)
     return true;
 }
 
+bool CheckSignalHandlerRegistered(pid_t pid, int signum)
+{
+    constexpr int maxSignalNum = 64;
+    if (signum <= 0 || signum > maxSignalNum) {
+        PROFILER_LOG_ERROR(LOG_CORE, "CheckSignalHandlerRegistered invalid signum: %d", signum);
+        return false;
+    }
+    std::string procStatusPath = "/proc/" + std::to_string(pid) + "/status";
+    std::ifstream fileStream(procStatusPath);
+    if (!fileStream.is_open()) {
+        PROFILER_LOG_ERROR(LOG_CORE, "CheckSignalHandlerRegistered cannot open proc status file for pid: %d", pid);
+        return false;
+    }
+    unsigned long long sigCgt = 0;
+    bool found = false;
+    const std::string sigCgtTag = "SigCgt:";
+    std::string line;
+    while (std::getline(fileStream, line)) {
+        if (line.substr(0, sigCgtTag.size()) != sigCgtTag) {
+            continue;
+        }
+        found = true;
+        std::string hexStr = line.substr(sigCgtTag.size());
+        size_t begin = hexStr.find_first_not_of(" \t\r\n");
+        if (begin == std::string::npos) {
+            fileStream.close();
+            return false;
+        }
+        size_t endPos = hexStr.find_last_not_of(" \t\r\n");
+        hexStr = hexStr.substr(begin, endPos - begin + 1);
+        std::istringstream iss(hexStr);
+        iss >> std::hex >> sigCgt;
+        if (iss.fail() || !iss.eof()) {
+            PROFILER_LOG_ERROR(LOG_CORE, "CheckSignalHandlerRegistered failed to parse SigCgt: %s", hexStr.c_str());
+            fileStream.close();
+            return false;
+        }
+        break;
+    }
+    fileStream.close();
+    if (!found) {
+        PROFILER_LOG_ERROR(LOG_CORE, "CheckSignalHandlerRegistered SigCgt not found for pid: %d", pid);
+        return false;
+    }
+    return (sigCgt & (1ULL << (signum - 1))) != 0;
+}
+
 // IF pipe fds is block, before release other threads, you need call CustomPUnblock
 int CustomPUnblock(int fds[])
 {

@@ -92,6 +92,8 @@ constexpr uint32_t SHMEM_DRAIN_QUIET_ROUNDS = 3;
 constexpr uint32_t SHMEM_DRAIN_TIMEOUT_MS = 5000;
 constexpr uint32_t MEM_LEAK_DONE_POLL_MS = 10;
 constexpr uint32_t MEM_LEAK_DONE_TIMEOUT_MS = 30000;
+constexpr uint32_t SIGNAL_HANDLER_CHECK_INTERVAL_MS = 50;
+constexpr uint32_t SIGNAL_HANDLER_CHECK_MAX_RETRY = 3;
 constexpr uint32_t NS_PER_MS = 1000 * 1000;
 constexpr uint32_t MS_PER_SEC = 1000;
 std::shared_ptr<Writer> g_buffWriter;
@@ -839,6 +841,11 @@ void HookManager::StopSignalProcess(pid_t pid)
     int32_t nspid = COMMON::GetNSpid(pid);
     if (nspid != -1) {
         // Container Scene return
+        return;
+    }
+    if (!COMMON::CheckSignalHandlerRegistered(pid, SIGNAL_STOP_HOOK)) {
+        PROFILER_LOG_ERROR(LOG_CORE, "process %d has not registered handler for signal %d, skip sending",
+                           pid, SIGNAL_STOP_HOOK);
         return;
     }
     if (kill(pid, SIGNAL_STOP_HOOK) != -1) {
@@ -2655,6 +2662,20 @@ int32_t HookManager::GetHookpidByNSpid(int32_t nspid)
 
 void HookManager::SendStartHookSignal(const std::shared_ptr<HookManagerCtx>& item)
 {
+    uint32_t retryCount = 0;
+    while (!COMMON::CheckSignalHandlerRegistered(item->pid, SIGNAL_START_HOOK)) {
+        if (retryCount >= SIGNAL_HANDLER_CHECK_MAX_RETRY) {
+            PROFILER_LOG_ERROR(LOG_CORE,
+                "process %d has not registered handler for signal %d after %u retries, skip sending",
+                item->pid, SIGNAL_START_HOOK, retryCount);
+            item->stackPreprocess->SetStopTakeData();
+            return;
+        }
+        retryCount++;
+        PROFILER_LOG_INFO(LOG_CORE, "process %d has not registered handler for signal %d, retry %u/%u",
+                          item->pid, SIGNAL_START_HOOK, retryCount, SIGNAL_HANDLER_CHECK_MAX_RETRY);
+        std::this_thread::sleep_for(std::chrono::milliseconds(SIGNAL_HANDLER_CHECK_INTERVAL_MS));
+    }
     int signalRet = -1;
     int32_t nspid = COMMON::GetNSpid(item->pid);
     if (nspid == -1) {
