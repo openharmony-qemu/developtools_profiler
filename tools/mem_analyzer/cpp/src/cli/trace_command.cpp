@@ -39,7 +39,7 @@ class TraceCommand final : public ICommand {
 public:
     std::string Name() const override { return "trace"; }
     std::string Alias() const override { return "tr"; }
-    std::string Description() const override { return "Process htrace files"; }
+    std::string Description() const override { return "Process htrace file"; }
     int Order() const override { return 10; }
 
     void Bind(CliParser& sub, GlobalOptions& g) override
@@ -50,7 +50,7 @@ public:
             .AddOption("-c,--category", opt_.category, "Resource category: nativeheap, mmap, dma, ashmem, fd, thread")
             .AddOption("-S,--so-dir", opt_.soDir, "Directory of native .so symbol files for offline symbolization")
             .AddOption("-l,--leaklist", opt_.leakListFile, "Native Leaks unreachable-memory leak file")
-            .AddPositional("files", opt_.files, "Htrace files to process");
+            .AddPositional("file", opt_.files, "Htrace files to process");
     }
 
     int Run(const GlobalOptions& g) override
