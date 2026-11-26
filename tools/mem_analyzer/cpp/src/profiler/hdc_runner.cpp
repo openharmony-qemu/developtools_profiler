@@ -221,15 +221,11 @@ struct MemRowSpec {
 };
 
 const MemRowSpec MEM_ROWS[] = {
-    {{"Total"},             &ProcessMetrics::pssKb,             true},
-    {{"native", "heap"},    &ProcessMetrics::nativeHeapKb,     false},
-    {{"ark", "ts", "heap"}, &ProcessMetrics::arktsHeapKb,      false},
-    {{"Graph"},             &ProcessMetrics::dmaGraphKb,       false},
-    {{"AnonPage", "other"}, &ProcessMetrics::anonPageOtherKb, false},
-    {{".so"},               &ProcessMetrics::soKb,              false},
-    {{"GL"},                &ProcessMetrics::glKb,              false},
-    {{".hap"},              &ProcessMetrics::hapKb,             false},
-    {{"arkweb-pa", "heap"}, &ProcessMetrics::arkwebPaKb,       false},
+    {{"Total"}, &ProcessMetrics::pssKb, true}, {{"native", "heap"}, &ProcessMetrics::nativeHeapKb, false},
+    {{"ark", "ts", "heap"}, &ProcessMetrics::arktsHeapKb, false}, {{"Graph"}, &ProcessMetrics::dmaGraphKb, false},
+    {{"AnonPage", "other"}, &ProcessMetrics::anonPageOtherKb, false}, {{".so"}, &ProcessMetrics::soKb, false},
+    {{"GL"}, &ProcessMetrics::glKb, false}, {{".hap"}, &ProcessMetrics::hapKb, false},
+    {{"arkweb-pa", "heap"}, &ProcessMetrics::arkwebPaKb, false},
     {{"FilePage", "other"}, &ProcessMetrics::filePageOtherKb, false},
 };
 
@@ -2161,8 +2157,7 @@ static bool ShouldStopCapture(const HdcRunOptions& opts, const std::shared_ptr<C
     // exits immediately; a successful one stays attached until stop), or
     // its transcript reports failure, abort the countdown instead of
     // waiting out the full duration.
-    if (asyncStartMode &&
-        (state->spawnFailed || (state->done.load() && CaptureStartFailed(state)))) {
+    if (asyncStartMode && (state->spawnFailed || (state->done.load() && CaptureStartFailed(state)))) {
         return true;
     }
     if (CheckPermissionFailure(state)) {
@@ -2892,8 +2887,7 @@ RunResult RunHdc(const HdcRunOptions& opts)
     }
 
     std::thread freshRestartThread;
-    if (!snapshotMode && opts.duration > 0 && !opts.processName.empty() &&
-        opts.requireFreshStart && opts.isApp) {
+    if (!snapshotMode && opts.duration > 0 && !opts.processName.empty() && opts.requireFreshStart && opts.isApp) {
         freshRestartThread = SpawnFreshRestart(state, opts.processName);
     }
 
