@@ -284,12 +284,15 @@ protected:
         StartProfilerParams params;
         if (!ParseStartProfilerParams(env, info, params)) {
             apiInvokeRecorder_.SetErrorCode(params.errCode);
-            return CreateErrorMessage(env, std::to_string(params.errCode), params.errMsg);
+            if (params.errCode == ErrorCode::PARAMETER_ERROR) {
+                return CreateErrorMessage(env, std::to_string(params.errCode), params.errMsg);
+            }
+            return CreateErrorMessage(env, params.errCode, params.errMsg);
         }
         napi_threadsafe_function tsfn = nullptr;
         if (!CreateProfilerTsfn(env, params.jsCallback, tsfn)) {
             apiInvokeRecorder_.SetErrorCode(ErrorCode::SYSTEM_STATUS_ABNORMAL);
-            return CreateErrorMessage(env, std::to_string(ErrorCode::SYSTEM_STATUS_ABNORMAL),
+            return CreateErrorMessage(env, ErrorCode::SYSTEM_STATUS_ABNORMAL,
                 "Failed to create threadsafe function.");
         }
         guard_ = std::make_shared<TsfnGuard>();
@@ -336,8 +339,7 @@ protected:
         HILOG_ERROR(LOG_CORE, "StartProfiler done, reject with errCode: %{public}d.",
             static_cast<int32_t>(ret_));
         apiInvokeRecorder_.SetErrorCode(static_cast<int32_t>(ret_));
-        ret = CreateErrorMessage(env, std::to_string(static_cast<int32_t>(ret_)),
-            GetProfilerErrorMessage(ret_));
+        ret = CreateErrorMessage(env, static_cast<int32_t>(ret_), GetProfilerErrorMessage(ret_));
         return false;
     }
 
@@ -372,8 +374,7 @@ protected:
         HILOG_ERROR(LOG_CORE, "StopProfiler done, reject with errCode: %{public}d.",
             static_cast<int32_t>(ret_));
         apiInvokeRecorder_.SetErrorCode(static_cast<int32_t>(ret_));
-        ret = CreateErrorMessage(env, std::to_string(static_cast<int32_t>(ret_)),
-            GetProfilerErrorMessage(ret_));
+        ret = CreateErrorMessage(env, static_cast<int32_t>(ret_), GetProfilerErrorMessage(ret_));
         return false;
     }
 

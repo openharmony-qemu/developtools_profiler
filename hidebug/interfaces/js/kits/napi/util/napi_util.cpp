@@ -51,6 +51,17 @@ napi_value CreateErrorMessage(napi_env env, const std::string& errCode, const st
     return result;
 }
 
+napi_value CreateErrorMessage(napi_env env, int32_t errCode, const std::string& msg)
+{
+    napi_value result = nullptr;
+    napi_value message = nullptr;
+    napi_value code = nullptr;
+    napi_create_int32(env, errCode, &code);
+    napi_create_string_utf8(env, msg.data(), msg.size(), &message);
+    napi_create_error(env, code, message, &result);
+    return result;
+}
+
 napi_value CreateUndefined(napi_env env)
 {
     napi_value res = nullptr;
