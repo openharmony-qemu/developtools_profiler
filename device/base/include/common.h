@@ -60,6 +60,7 @@ bool GetCurrentUserId(int32_t &userId);
 bool IsNumeric(const std::string& str);
 bool IsUserMode();
 bool GetUidGidFromPid(pid_t pid, uid_t& ruid, gid_t& rgid);
+bool CheckSignalHandlerRegistered(pid_t pid, int signum);
 bool GetDeveloperMode();
 bool ContainsSpecialChars(const std::string& input);
 bool IsBetaVersion();
