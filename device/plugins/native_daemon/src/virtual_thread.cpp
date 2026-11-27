@@ -249,7 +249,10 @@ bool VirtualThread::ParseMap(std::vector<std::shared_ptr<DfxMap>>& memMaps, bool
             virtualruntime_->FillMapsCache(tempMapName, memMapItem);
         }
         bool updateNormalSymbol = true;
-        if (memMapItem->name.find(".hap") != std::string::npos && (memMapItem->prots & PROT_EXEC)) {
+        bool isHapContainer = (memMapItem->name.find(".hap") != std::string::npos)
+            || (memMapItem->name.find(".hsp") != std::string::npos)
+            || (memMapItem->name.find(".hqf") != std::string::npos);
+        if (isHapContainer && (memMapItem->prots & PROT_EXEC)) {
             memMapItem->prevMap = prevMap;
             HLOGD("update hap(%s) symbols", memMapItem->name.c_str());
             updateNormalSymbol = !virtualruntime_->UpdateHapSymbols(memMapItem);

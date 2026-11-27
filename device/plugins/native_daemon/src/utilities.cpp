@@ -682,6 +682,12 @@ bool IsArkwebV8File(const std::string& filepath)
             StringStartsWith(filepath, "[anon:JS_V8"));
 }
 
+bool IsHapContainerFile(const std::string& filepath)
+{
+    return (StringEndsWith(filepath, ".hap") || StringEndsWith(filepath, ".hsp") ||
+            StringEndsWith(filepath, ".hqf"));
+}
+
 uintptr_t StripPac(uintptr_t inAddr, uintptr_t pacMask)
 {
     uintptr_t outAddr = inAddr;

@@ -841,6 +841,19 @@ HWTEST_F(UtilitiesTest, IsArkJsFileRecognizesAllSupportedForms, TestSize.Level0)
     EXPECT_FALSE(IsArkJsFile("module.txt"));
 }
 
+HWTEST_F(UtilitiesTest, IsHapContainerFileRecognizesHapSeriesSuffix, TestSize.Level0)
+{
+    EXPECT_TRUE(IsHapContainerFile("entry.hap"));
+    EXPECT_TRUE(IsHapContainerFile("shared.hsp"));
+    EXPECT_TRUE(IsHapContainerFile("patch.hqf"));
+    EXPECT_TRUE(IsHapContainerFile("/data/storage/el1/bundle/entry.hap"));
+    EXPECT_FALSE(IsHapContainerFile("module.abc"));
+    EXPECT_FALSE(IsHapContainerFile("bundle.zip"));
+    EXPECT_FALSE(IsHapContainerFile("libdemo.so"));
+    EXPECT_FALSE(IsHapContainerFile("entry.HAP"));
+    EXPECT_FALSE(IsHapContainerFile(""));
+}
+
 HWTEST_F(UtilitiesTest, GetValueFromJsonFileRejectsBrokenJson, TestSize.Level0)
 {
     const std::string jsonPath = "./broken_hiprofiler_cfg.json";

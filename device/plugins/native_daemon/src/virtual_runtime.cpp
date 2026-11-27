@@ -907,7 +907,10 @@ void VirtualRuntime::HandleMapInfo(std::vector<uint64_t> info,
             curMaps->soEnd_ = begin + length;
             std::shared_ptr<DfxMap> mapItem = std::make_shared<DfxMap>(begin, begin + length,
                                                                        offset, flags, curMaps->name_);
-            if (mapItem->name.find(".hap") != std::string::npos) {
+            bool isHapContainer = (mapItem->name.find(".hap") != std::string::npos)
+                || (mapItem->name.find(".hsp") != std::string::npos)
+                || (mapItem->name.find(".hqf") != std::string::npos);
+            if (isHapContainer) {
                 mapItem->prevMap = curMaps->GetMaps().back();
                 UpdateHapSymbols(mapItem);
             }

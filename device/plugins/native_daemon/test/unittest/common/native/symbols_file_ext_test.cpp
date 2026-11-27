@@ -679,6 +679,96 @@ HWTEST_F(SymbolsFileExtTest, FindSymbolFileIgnoresNonHapEmbeddedPath, TestSize.L
     EXPECT_TRUE(symbolsFile->FindSymbolFile({}, "/data/local/tmp/demo.zip!entry.abc").empty());
 }
 
+/**
+ * @tc.name: FindSymbolFileReturnsHspContainerPath
+ * @tc.desc: Test FindSymbolFile returns hsp container path for embedded native library.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SymbolsFileExtTest, FindSymbolFileReturnsHspContainerPath, TestSize.Level0)
+{
+    auto symbolsFile = SymbolsFile::CreateSymbolsFile(SYMBOL_UNKNOW_FILE);
+
+    EXPECT_EQ(symbolsFile->FindSymbolFile({}, "/data/storage/el1/bundle/demo.hsp!libs/arm64-v8a/libdemo.so"),
+        "/data/storage/el1/bundle/demo.hsp");
+}
+
+/**
+ * @tc.name: FindSymbolFileReturnsHqfContainerPath
+ * @tc.desc: Test FindSymbolFile returns hqf container path for embedded native library.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SymbolsFileExtTest, FindSymbolFileReturnsHqfContainerPath, TestSize.Level0)
+{
+    auto symbolsFile = SymbolsFile::CreateSymbolsFile(SYMBOL_UNKNOW_FILE);
+
+    EXPECT_EQ(symbolsFile->FindSymbolFile({}, "/data/storage/el1/bundle/demo.hqf!libs/arm64-v8a/libdemo.so"),
+        "/data/storage/el1/bundle/demo.hqf");
+}
+
+/**
+ * @tc.name: FindSymbolFileIgnoresNonContainerEmbeddedPath
+ * @tc.desc: Test FindSymbolFile keeps non hap-series embedded path unresolved.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SymbolsFileExtTest, FindSymbolFileIgnoresNonContainerEmbeddedPath, TestSize.Level0)
+{
+    auto symbolsFile = SymbolsFile::CreateSymbolsFile(SYMBOL_UNKNOW_FILE);
+    const bool previousRecording = SymbolsFile::onRecording_;
+    SymbolsFile::onRecording_ = false;
+
+    EXPECT_TRUE(symbolsFile->FindSymbolFile({}, "/data/local/tmp/demo.app!entry.so").empty());
+    EXPECT_TRUE(symbolsFile->FindSymbolFile({}, "/data/local/tmp/demo.zip!libs/libdemo.so").empty());
+
+    SymbolsFile::onRecording_ = previousRecording;
+}
+
+/**
+ * @tc.name: FindSymbolFileResolvesExistingHapSeriesContainer
+ * @tc.desc: Test FindSymbolFile resolves embedded entry against real demo containers.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SymbolsFileExtTest, FindSymbolFileResolvesExistingHapSeriesContainer, TestSize.Level0)
+{
+    auto symbolsFile = SymbolsFile::CreateSymbolsFile(SYMBOL_UNKNOW_FILE);
+    const std::vector<std::string> suffixes = {"demo.hap", "demo.hsp", "demo.hqf"};
+    for (const auto& suffix : suffixes) {
+        const std::string containerPath = "resource/testdata/" + suffix;
+        ASSERT_EQ(access(containerPath.c_str(), R_OK), 0) << containerPath << " missing, run "
+            << "generate_hap_containers.py first";
+
+        EXPECT_EQ(symbolsFile->FindSymbolFile({}, containerPath + "!libs/arm64-v8a/libdemo.so"),
+            containerPath) << suffix << " container should be resolved";
+    }
+}
+
+/**
+ * @tc.name: IsHapAbcExcludesExecMapForHapSeries
+ * @tc.desc: Test IsHapAbc treats exec map of hap-series container as native library, not abc.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SymbolsFileExtTest, IsHapAbcExcludesExecMapForHapSeries, TestSize.Level0)
+{
+    const std::vector<std::string> suffixes = {"demo.hap", "demo.hsp", "demo.hqf"};
+    const bool previousRecording = SymbolsFile::onRecording_;
+    SymbolsFile::onRecording_ = true;
+    for (const auto& suffix : suffixes) {
+        auto execSymbols = SymbolsFile::CreateSymbolsFile(SYMBOL_HAP_FILE, suffix, getpid());
+        auto execMap = std::make_shared<DfxMap>(0x1000, 0x2000, 0, PROT_EXEC, suffix);
+        execSymbols->SetMapsInfo(execMap);
+        execSymbols->LoadSymbols(execMap, "");
+
+        EXPECT_FALSE(execSymbols->IsAbc()) << "exec map of " << suffix << " should not be abc";
+
+        auto dataSymbols = SymbolsFile::CreateSymbolsFile(SYMBOL_HAP_FILE, suffix, getpid());
+        auto dataMap = std::make_shared<DfxMap>(0x1000, 0x2000, 0, PROT_READ, suffix);
+        dataSymbols->SetMapsInfo(dataMap);
+        dataSymbols->LoadSymbols(dataMap, "");
+
+        EXPECT_TRUE(dataSymbols->IsAbc()) << "read-only map of " << suffix << " should be abc";
+    }
+    SymbolsFile::onRecording_ = previousRecording;
+}
+
 HWTEST_F(SymbolsFileExtTest, LoadSymbolsFromSavedRestoresSymbolEntries, TestSize.Level0)
 {
     SymbolFileStruct symbolFileStruct;
