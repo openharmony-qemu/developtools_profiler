@@ -207,7 +207,7 @@ void VirtualThread::RegulateMapPath(std::shared_ptr<DfxMap>& map, const std::str
         return;
     }
     if (!isContainer_) {
-        NeedAdaptHMBundlePath(map->name, processName, pid_);
+        (void)processName;
         return;
     }
     std::string containerRoot = StringPrintf("/proc/%d/root", pid_);
@@ -307,9 +307,6 @@ void VirtualThread::CreateMapItem(const std::string filename, uint64_t begin, ui
         if (!StringStartsWith(adaptedFileName, containerRoot)) {
             adaptedFileName = containerRoot + adaptedFileName;
         }
-    } else {
-        std::string processName = COMMON::GetBundleNameByPid(pid_);
-        NeedAdaptHMBundlePath(adaptedFileName, processName, pid_);
     }
     if (!OHOS::HiviewDFX::DfxMaps::IsLegalMapItem(adaptedFileName)) {
         return; // skip some memmap

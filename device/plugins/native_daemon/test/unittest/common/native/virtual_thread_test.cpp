@@ -540,7 +540,7 @@ HWTEST_F(VirtualThreadTest, RegulateMapPath, TestSize.Level0)
     thread->RegulateMapPath(map, processName);
     EXPECT_TRUE(map->name.empty());
 
-    // Branch 2: not container → NeedAdaptHMBundlePath called, return
+    // Branch 2: not container → no adaptation, return
     thread->isContainer_ = false;
     map->name = "/system/lib/libtest.so";
     thread->RegulateMapPath(map, processName);
