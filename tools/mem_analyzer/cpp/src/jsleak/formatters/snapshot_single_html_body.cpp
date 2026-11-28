@@ -71,44 +71,6 @@ std::string LastChainFrameName(const json& chainFrames)
     return std::string();
 }
 
-// 匿名/归类桶的对象名称展示（与引用链保持一致）：ctor 提取名必含 '#'，
-// 桶名无 '#' 即无详细名（如 JsWindow、JSObject(len=...)），此时以类型为前缀、
-// 引用链为主体展示，链的选取与详情段一致（totalRetainedSize 最大者），
-// 多链时附链数提示。有详细名的桶保持原桶名。
-std::string BuildAnonObjectNameHtml(const std::string& objName, const json& objData)
-{
-    if (objName.find('#') != std::string::npos) {
-        return "<b>" + EscapeHtml(objName) + "</b>";
-    }
-    const json* best = nullptr;
-    int64_t bestSize = -1;
-    if (objData.contains("referenceChains") && objData["referenceChains"].is_array()) {
-        for (const auto& item : objData["referenceChains"]) {
-            if (!item.contains("chain")) {
-                continue;
-            }
-            int64_t size = item.value("totalRetainedSize", static_cast<int64_t>(0));
-            if (best == nullptr || size > bestSize) {
-                best = &item;
-                bestSize = size;
-            }
-        }
-    }
-    if (best == nullptr) {
-        return "<b>" + EscapeHtml(objName) + "</b>";
-    }
-    std::string prefix = objData.value("displayType", "");
-    if (prefix.empty()) {
-        prefix = objName;
-    }
-    std::string chainCount;
-    if (objData["referenceChains"].size() > 1) {
-        chainCount = "（共 " + std::to_string(objData["referenceChains"].size()) + " 条链）";
-    }
-    return "<b>" + EscapeHtml(prefix) + "</b>：" + BuildChainPathHtmlImpl((*best)["chain"])
-        + EscapeHtml(chainCount);
-}
-
 // 详情列表「总览图」列的查看入口：点击后切到该 tab 的「引用链总览图」并自动搜索 keyword；
 // keyword 为空串时不带搜索词，直接展示完整总览图（绑定了 native 内存的 ArkTS 对象用此方式）。
 // keyword 走 data- 属性而不是内联 JS 字符串，避免对象名里的引号破坏 onclick 表达式。
@@ -284,7 +246,7 @@ std::string BuildPropertyTagTableRow(const std::string& objName,
     row += "<td class=\"top-size-val\">" + EscapeHtml(hashValue) + "</td>";
     row += "<td class=\"top-func\">" + EscapeHtml(propertyName) + "</td>";
     row += "<td class=\"top-func\">" + EscapeHtml(displayType) + "</td>";
-    row += "<td class=\"top-func\">" + BuildAnonObjectNameHtml(objName, objData) + "</td>";
+    row += "<td class=\"top-func\"><b>" + EscapeHtml(objName) + "</b></td>";
     row += "</tr>\n";
     return row;
 }
@@ -382,7 +344,7 @@ std::string BuildPropertyTagEntryHtml(const std::string& objName,
             "\" onclick=\"toggleDetail('" + NormPrefix(prefix) + "', " + std::to_string(idx) + ")\">";
     html += "<span class=\"arrow\">&#9654;</span>";
     html += "<span class=\"header-rank\">泄漏对象" + std::to_string(idx + 1) +
-            "：</span><span class=\"header-func\">" + BuildAnonObjectNameHtml(objName, objData) + "</span>";
+            "：</span><span class=\"header-func\">" + EscapeHtml(objName) + "</span>";
     html += "<div class=\"header-stats\">总大小 " + FormatBytes(retainedSize) +
             "，节点数" + std::to_string(nodeCount) + "</div>";
     html += "</div>";

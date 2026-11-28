@@ -348,19 +348,15 @@ void PropertyTagStage::AssemblePropertyTagObj(uint32_t uNi, const HeapSnapshot& 
     std::string refChain = heap.FormatRefChain(uNi);
     uint64_t retainedSize = static_cast<uint64_t>(heap.GetRetainedSize(uNi));
 
-    // 桶名：匿名裸对象（无 ctor 的 JSObject 通用名，如 NAPI JsWindow、markLifecycleEnded
-    // 标记的匿名对象）有归类信号时改用归类名，避免通用桶且让同类对象正确聚合。
-    // 无基类命中的标签级归类用 JSObject(<类型>) 形态，与类型列区分
+    // 桶名：匿名裸对象（无 ctor 的 JSObject 通用名）保持 GetExtendedNodeName 的
+    // 属性键形态（如 JSObject(len=6, prop=isDestroyed,destroyWindow,...)），
+    // 归类信号只影响类型列；仅无归类信号的标签级归类用 JSObject(<类型>) 形态
     std::string bucketKey = heap.GetExtendedNodeName(uNi);
     constexpr const char* ANON_JS_OBJECT_PREFIX = "JSObject(len=";
     if (bucketKey.rfind(ANON_JS_OBJECT_PREFIX, 0) == 0) {
-        if (!baseClass.name.empty()) {
-            bucketKey = baseClass.name;
-        } else {
-            auto it = propertyTagDefaultDisplay.find(propertyName);
-            if (it != propertyTagDefaultDisplay.end()) {
-                bucketKey = std::string("JSObject(") + it->second + ")";
-            }
+        auto it = propertyTagDefaultDisplay.find(propertyName);
+        if (it != propertyTagDefaultDisplay.end()) {
+            bucketKey = std::string("JSObject(") + it->second + ")";
         }
     }
     auto& objInfo = propertyTagObjs[bucketKey];
