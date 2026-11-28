@@ -578,7 +578,7 @@ static void ApplyBuiltInDefaults(std::unordered_map<std::string, std::vector<Bas
     static const std::unordered_map<std::string, std::vector<BaseClassInfo>> DEFAULTS = {
         {"isDeleting_", {{"ViewBuildNodeBase", "Component"}}},
         {"_isDisposed", {{"BuilderNode", "BuilderNode"}, {"RenderNode", "RenderNode"}, {"FrameNode", "FrameNode"}}},
-        {"isDestroyed", {{"Ability", "Ability"}, {"Window", "Window"}}},
+        {"isDestroyed", {{"Ability", "Ability"}}},
         // markLifecycleEnded 标记的自定义对象：类名任意，无基类可配
         {LEAK_MARKER_TAG, {}},
     };
@@ -591,8 +591,10 @@ static void ApplyBuiltInDefaults(std::unordered_map<std::string, std::vector<Bas
     static const std::unordered_map<std::string, std::vector<FuncPropMatch>> TAG_FUNC_MATCHES = {
         // JsWindow 是 napi_create_object 裸对象：无类名可循。
         // prefix 命中直导快照（函数节点名带 JsWindow. 前缀）；propNames 命中 rawheap
-        // 转换快照（函数名不内部化、不在转换产物中，靠 destroyWindow/showWindow 属性键名识别）
-        {"isDestroyed", {{"JsWindow.", "Window", {"destroyWindow", "showWindow"}}}},
+        // 转换快照（函数名不内部化、不在转换产物中，靠属性键名识别）。
+        // propNames 为全命中语义，四个键均自 API12+ 起无条件绑定于每个 JsWindow
+        {"isDestroyed", {{"JsWindow.", "Window", {"destroyWindow", "showWindow",
+            "setFollowParentWindowLayoutEnabled", "setImmersiveModeEnabledState"}}}},
     };
     constexpr const char* DEFAULT_DISPLAY_TYPE = "Others";
 

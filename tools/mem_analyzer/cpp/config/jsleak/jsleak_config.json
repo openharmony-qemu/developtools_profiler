@@ -21,11 +21,12 @@
       {
         "propertyName": "isDestroyed",
         "baseClasses": [
-          { "name": "ability.js#Ability", "displayType": "Ability" },
-          { "name": "Window", "displayType": "Window" }
+          { "name": "ability.js#Ability", "displayType": "Ability" }
         ],
         "funcPropMatches": [
-          { "prefix": "JsWindow.", "displayType": "Window", "propNames": ["destroyWindow", "showWindow"] }
+          { "prefix": "JsWindow.", "displayType": "Window",
+            "propNames": ["destroyWindow", "showWindow",
+                          "setFollowParentWindowLayoutEnabled", "setImmersiveModeEnabledState"] }
         ]
       },
       {
