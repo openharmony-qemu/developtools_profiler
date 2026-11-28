@@ -348,17 +348,9 @@ void PropertyTagStage::AssemblePropertyTagObj(uint32_t uNi, const HeapSnapshot& 
     std::string refChain = heap.FormatRefChain(uNi);
     uint64_t retainedSize = static_cast<uint64_t>(heap.GetRetainedSize(uNi));
 
-    // 桶名：匿名裸对象（无 ctor 的 JSObject 通用名）保持 GetExtendedNodeName 的
-    // 属性键形态（如 JSObject(len=6, prop=isDestroyed,destroyWindow,...)），
-    // 归类信号只影响类型列；仅无归类信号的标签级归类用 JSObject(<类型>) 形态
+    // 桶名直取节点扩展名（与 PR3674 合入前一致）：匿名裸对象为属性键形态
+    // （如 JSObject(len=6, prop=isDestroyed,destroyWindow,...)），归类信号只影响类型列
     std::string bucketKey = heap.GetExtendedNodeName(uNi);
-    constexpr const char* ANON_JS_OBJECT_PREFIX = "JSObject(len=";
-    if (bucketKey.rfind(ANON_JS_OBJECT_PREFIX, 0) == 0) {
-        auto it = propertyTagDefaultDisplay.find(propertyName);
-        if (it != propertyTagDefaultDisplay.end()) {
-            bucketKey = std::string("JSObject(") + it->second + ")";
-        }
-    }
     auto& objInfo = propertyTagObjs[bucketKey];
     objInfo.totalRetainedSize += retainedSize;
     objInfo.totalNodeCount++;
