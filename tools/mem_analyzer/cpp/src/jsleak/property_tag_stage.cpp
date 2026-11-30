@@ -348,21 +348,9 @@ void PropertyTagStage::AssemblePropertyTagObj(uint32_t uNi, const HeapSnapshot& 
     std::string refChain = heap.FormatRefChain(uNi);
     uint64_t retainedSize = static_cast<uint64_t>(heap.GetRetainedSize(uNi));
 
-    // 桶名：匿名裸对象（无 ctor 的 JSObject 通用名，如 NAPI JsWindow、markLifecycleEnded
-    // 标记的匿名对象）有归类信号时改用归类名，避免通用桶且让同类对象正确聚合。
-    // 无基类命中的标签级归类用 JSObject(<类型>) 形态，与类型列区分
+    // 桶名直取节点扩展名（与 PR3674 合入前一致）：匿名裸对象为属性键形态
+    // （如 JSObject(len=6, prop=isDestroyed,destroyWindow,...)），归类信号只影响类型列
     std::string bucketKey = heap.GetExtendedNodeName(uNi);
-    constexpr const char* ANON_JS_OBJECT_PREFIX = "JSObject(len=";
-    if (bucketKey.rfind(ANON_JS_OBJECT_PREFIX, 0) == 0) {
-        if (!baseClass.name.empty()) {
-            bucketKey = baseClass.name;
-        } else {
-            auto it = propertyTagDefaultDisplay.find(propertyName);
-            if (it != propertyTagDefaultDisplay.end()) {
-                bucketKey = std::string("JSObject(") + it->second + ")";
-            }
-        }
-    }
     auto& objInfo = propertyTagObjs[bucketKey];
     objInfo.totalRetainedSize += retainedSize;
     objInfo.totalNodeCount++;
@@ -578,7 +566,7 @@ static void ApplyBuiltInDefaults(std::unordered_map<std::string, std::vector<Bas
     static const std::unordered_map<std::string, std::vector<BaseClassInfo>> DEFAULTS = {
         {"isDeleting_", {{"ViewBuildNodeBase", "Component"}}},
         {"_isDisposed", {{"BuilderNode", "BuilderNode"}, {"RenderNode", "RenderNode"}, {"FrameNode", "FrameNode"}}},
-        {"isDestroyed", {{"Ability", "Ability"}, {"Window", "Window"}}},
+        {"isDestroyed", {{"Ability", "Ability"}}},
         // markLifecycleEnded 标记的自定义对象：类名任意，无基类可配
         {LEAK_MARKER_TAG, {}},
     };
@@ -591,8 +579,10 @@ static void ApplyBuiltInDefaults(std::unordered_map<std::string, std::vector<Bas
     static const std::unordered_map<std::string, std::vector<FuncPropMatch>> TAG_FUNC_MATCHES = {
         // JsWindow 是 napi_create_object 裸对象：无类名可循。
         // prefix 命中直导快照（函数节点名带 JsWindow. 前缀）；propNames 命中 rawheap
-        // 转换快照（函数名不内部化、不在转换产物中，靠 destroyWindow/showWindow 属性键名识别）
-        {"isDestroyed", {{"JsWindow.", "Window", {"destroyWindow", "showWindow"}}}},
+        // 转换快照（函数名不内部化、不在转换产物中，靠属性键名识别）。
+        // propNames 为全命中语义，四个键均自 API12+ 起无条件绑定于每个 JsWindow
+        {"isDestroyed", {{"JsWindow.", "Window", {"destroyWindow", "showWindow",
+            "setFollowParentWindowLayoutEnabled", "setImmersiveModeEnabledState"}}}},
     };
     constexpr const char* DEFAULT_DISPLAY_TYPE = "Others";
 
