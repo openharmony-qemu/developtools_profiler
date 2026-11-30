@@ -29,7 +29,7 @@ namespace HookGuard {
     bool ShouldFilterBySize(void* ptr, size_t size);
     bool ShouldFilterBySize(size_t usableSize);
     bool ShouldSample(size_t size, pthread_key_t& sampleKey);
-    int CalculateRealSize(int fpStackDepth, bool isAsyncStack = false);
+    int CalculateRealSize(int fpStackDepth, bool isAsyncStack = false, uint32_t nestedAsyncCount = 0);
     uint16_t GetPredefinedTagId(unsigned long long mask);
     bool CheckRestraceConditions(unsigned long long combineVal, size_t size);
 }

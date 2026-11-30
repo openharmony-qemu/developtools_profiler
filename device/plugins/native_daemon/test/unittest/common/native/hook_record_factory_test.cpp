@@ -953,7 +953,8 @@ HWTEST_F(HookRecordFactoryTest, CheckSizeByType_AsyncStackEnabled_CorrectTypes, 
     for (uint16_t type : asyncStackTypes) {
         EXPECT_TRUE(factory.CheckSizeByType(type, sizeof(AsyncStackData)));
         EXPECT_TRUE(factory.CheckSizeByType(type, sizeof(AsyncStackData) + 100));
-        EXPECT_FALSE(factory.CheckSizeByType(type, sizeof(AsyncStackData) - 1));
+        EXPECT_TRUE(factory.CheckSizeByType(type, AsyncStackData::MIN_SIZE));
+        EXPECT_FALSE(factory.CheckSizeByType(type, AsyncStackData::MIN_SIZE - 1));
         EXPECT_FALSE(factory.CheckSizeByType(type, sizeof(BaseStackRawData)));
     }
 }

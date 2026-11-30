@@ -112,6 +112,7 @@ public:
         size_t GetFdQueueSize();
         void PushBackFdQueue(int fd);
         void PopFrontFdQueue();
+        void PopBackFdQueue();
         void SetCurrentActiveCacheFd(uint16_t fileIndex, int fd);
         void AddPendingCacheFd(uint16_t fileIndex, int fd);
         void RotateActiveCacheFd(uint16_t returnedFileIndex, int newFd);

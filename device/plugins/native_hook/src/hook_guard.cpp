@@ -123,13 +123,16 @@ bool ShouldSample(size_t size, pthread_key_t& sampleKey)
     return false;
 }
 
-int CalculateRealSize(int fpStackDepth, bool isAsyncStack)
+int CalculateRealSize(int fpStackDepth, bool isAsyncStack, uint32_t nestedAsyncCount)
 {
     if (!g_clientConfig.fpunwind) {
         return sizeof(BaseStackRawData) + sizeof(StackRawData::regs);
     }
     if (isAsyncStack) {
-        return sizeof(AsyncStackData);
+        if (nestedAsyncCount > 0) {
+            return sizeof(AsyncStackData);
+        }
+        return static_cast<int>(AsyncStackData::MIN_SIZE);
     }
     return sizeof(BaseStackRawData) + (fpStackDepth * sizeof(uint64_t));
 }

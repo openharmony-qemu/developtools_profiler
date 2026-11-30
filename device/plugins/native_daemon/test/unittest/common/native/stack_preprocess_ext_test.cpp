@@ -93,6 +93,7 @@ static RawStackPtr MakeAsyncRawStack(uint16_t type)
     asyncData->type = type;
     raw->stackContext = asyncData;
     raw->stackSize = 1;
+    raw->originSize = sizeof(AsyncStackData);
     raw->reportFlag = true;
     return raw;
 }

@@ -37,12 +37,12 @@ bool SendAll(int socketHandle, const uint8_t* data, size_t len)
     }
     size_t sentBytes = 0;
     while (sentBytes < len) {
-        ssize_t ret = send(socketHandle, data + sentBytes, len - sentBytes, 0);
+        ssize_t ret = TEMP_FAILURE_RETRY(send(socketHandle, data + sentBytes, len - sentBytes, 0));
         if (ret > 0) {
             sentBytes += static_cast<size_t>(ret);
             continue;
         }
-        if (ret < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
+        if (ret < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
             continue;
         }
         const int bufSize = 256;
@@ -52,6 +52,24 @@ bool SendAll(int socketHandle, const uint8_t* data, size_t len)
         return false;
     }
     return true;
+}
+
+void CloseControlFds(msghdr& msg)
+{
+    auto* cmsg = CMSG_FIRSTHDR(&msg);
+    if (cmsg == nullptr || cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS ||
+        cmsg->cmsg_len < CMSG_LEN(sizeof(int))) {
+        return;
+    }
+    size_t payloadSize = cmsg->cmsg_len - CMSG_LEN(0);
+    size_t fdCount = payloadSize / sizeof(int);
+    for (size_t i = 0; i < fdCount; ++i) {
+        int fd = -1;
+        const auto* data = CMSG_DATA(cmsg) + i * sizeof(int);
+        if (memcpy_s(&fd, sizeof(fd), data, sizeof(fd)) == EOK && fd >= 0) {
+            close(fd);
+        }
+    }
 }
 } // namespace
 
@@ -308,24 +326,46 @@ bool SocketContext::SendFileDescriptor(int fd)
         PROFILER_LOG_ERROR(LOG_CORE, "memcpy_s error");
     }
 
-    CHECK_TRUE(sendmsg(socketHandle_, &msg, 0) != -1, false, "SendFileDescriptor FAIL");
+    ssize_t sendResult = TEMP_FAILURE_RETRY(sendmsg(socketHandle_, &msg, 0));
+    CHECK_TRUE(sendResult != -1, false, "SendFileDescriptor FAIL");
     return true;
 }
 
 int SocketContext::ReceiveFileDiscriptor()
 {
     struct msghdr msg = {0};
-    struct cmsghdr* cmsg = nullptr;
-    char buf[CMSG_SPACE(1 * sizeof(int))] = {0};
-    char data;
+    char buf[CMSG_SPACE(sizeof(int))] = {0};
+    char data = 0;
     struct iovec io = {.iov_base = &data, .iov_len = 1};
     msg.msg_iov = &io;
     msg.msg_iovlen = 1;
     msg.msg_control = buf;
     msg.msg_controllen = sizeof(buf);
 
-    CHECK_TRUE(recvmsg(socketHandle_, &msg, 0) != -1, -1, "ReceiveFileDiscriptor FAIL");
-    cmsg = CMSG_FIRSTHDR(&msg);
-
-    return cmsg ? *(int*)CMSG_DATA(cmsg) : -1;
+    ssize_t recvBytes = TEMP_FAILURE_RETRY(recvmsg(socketHandle_, &msg, 0));
+    const unsigned int msgFlags = static_cast<unsigned int>(msg.msg_flags);
+    const unsigned int truncFlags = static_cast<unsigned int>(MSG_TRUNC) |
+        static_cast<unsigned int>(MSG_CTRUNC);
+    bool invalidMessage = recvBytes != 1 || (msgFlags & truncFlags) != 0;
+    auto* cmsg = CMSG_FIRSTHDR(&msg);
+    if (cmsg == nullptr || cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS ||
+        cmsg->cmsg_len != CMSG_LEN(sizeof(int))) {
+        CloseControlFds(msg);
+        HILOG_BASE_ERROR(LOG_CORE, "ReceiveFileDiscriptor invalid control message, recvBytes=%zd flags=%#x",
+            recvBytes, msg.msg_flags);
+        return -1;
+    }
+    int fd = -1;
+    if (memcpy_s(&fd, sizeof(fd), CMSG_DATA(cmsg), sizeof(fd)) != EOK) {
+        CloseControlFds(msg);
+        HILOG_BASE_ERROR(LOG_CORE, "ReceiveFileDiscriptor memcpy_s failed");
+        return -1;
+    }
+    if (invalidMessage || fd < 0) {
+        HILOG_BASE_ERROR(LOG_CORE, "ReceiveFileDiscriptor invalid fd, recvBytes=%zd flags=%#x fd=%d",
+            recvBytes, msg.msg_flags, fd);
+        CloseControlFds(msg);
+        return -1;
+    }
+    return fd;
 }

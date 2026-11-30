@@ -40,6 +40,7 @@ struct RawStack {
     };
     uint8_t* data = nullptr; // fp mode data is ip, dwarf mode data is regs
     uint32_t stackSize = 0;
+    uint32_t originSize = 0; // original record data size from shared memory
     uint8_t fpDepth = 0; // fp mode fpDepth is ip depth, dwarf mode is invalid
     bool reportFlag = false;
     bool reduceStackFlag = false;
@@ -49,6 +50,7 @@ struct RawStack {
         data = nullptr;
         stackData = nullptr;
         stackSize = 0;
+        originSize = 0;
         fpDepth = 0;
         reportFlag = false;
         reduceStackFlag = false;

@@ -80,6 +80,23 @@ HWTEST_F(SocketContextTest, ReceiveFileDiscriptor, TestSize.Level1)
     SocketContext socketContext;
     ASSERT_EQ(socketContext.ReceiveFileDiscriptor(), -1);
 }
+
+/**
+ * @tc.name: ReceiveFileDiscriptorWithoutAncillary
+ * @tc.desc: a plain byte without SCM_RIGHTS is rejected
+ * @tc.type: FUNC
+ */
+HWTEST_F(SocketContextTest, ReceiveFileDiscriptorWithoutAncillary, TestSize.Level1)
+{
+    int sockets[2] = {-1, -1};
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), 0);
+    TestSocketContext socketContext;
+    socketContext.SetSocketHandle(sockets[1]);
+    const char data = 'x';
+    ASSERT_EQ(send(sockets[0], &data, sizeof(data), 0), static_cast<ssize_t>(sizeof(data)));
+    EXPECT_EQ(socketContext.ReceiveFileDiscriptor(), -1);
+    close(sockets[0]);
+}
 /**
  * @tc.name: Service
  * @tc.desc: Socket send heart beat test.

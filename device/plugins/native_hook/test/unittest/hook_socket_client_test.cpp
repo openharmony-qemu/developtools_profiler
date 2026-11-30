@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <unistd.h>
 #include <fcntl.h>
+#include <sys/socket.h>
 
 #include "hook_socket_client.h"
 #include "hook_service.h"
@@ -41,6 +42,34 @@ ClientConfigIpc MakeClientConfigIpc(const ClientConfig& config)
     EXPECT_TRUE(ConvertClientConfigToIpc(config, configIpc));
     return configIpc;
 }
+void ExpectReadyHeaderAndFd(int socketFd)
+{
+    ProtocolHead header = {};
+    HookCacheFileMsg cacheMsg = {};
+    EXPECT_EQ(read(socketFd, &header, sizeof(header)), static_cast<ssize_t>(sizeof(header)));
+    EXPECT_EQ(read(socketFd, &cacheMsg, sizeof(cacheMsg)), static_cast<ssize_t>(sizeof(cacheMsg)));
+    EXPECT_EQ(cacheMsg.msgType, CACHE_FILE_READY);
+    char data = 0;
+    struct iovec io = {};
+    io.iov_base = &data;
+    io.iov_len = 1;
+    char control[CMSG_SPACE(sizeof(int))] = {0};
+    struct msghdr message = {};
+    message.msg_iov = &io;
+    message.msg_iovlen = 1;
+    message.msg_control = control;
+    message.msg_controllen = sizeof(control);
+    EXPECT_EQ(recvmsg(socketFd, &message, 0), 1);
+    auto* cmsg = CMSG_FIRSTHDR(&message);
+    ASSERT_NE(cmsg, nullptr);
+    int receivedFd = -1;
+    if (memcpy_s(&receivedFd, sizeof(receivedFd), CMSG_DATA(cmsg), sizeof(receivedFd)) != EOK) {
+        FAIL() << "Failed to copy the received fd";
+        return;
+    }
+    close(receivedFd);
+}
+
 class HookSocketClientTest : public ::testing::Test {
 public:
     static void SetUpTestCase() {}
@@ -95,6 +124,25 @@ HWTEST_F(HookSocketClientTest, ClientConfigIpcRoundTrip, TestSize.Level0)
     EXPECT_EQ(output.shareMemorySize, config.shareMemorySize);
     EXPECT_EQ(output.targetSoName, config.targetSoName);
     EXPECT_EQ(output.filterLibList, config.filterLibList);
+}
+
+/*
+ * @tc.name: ProtocolProcWithFullAnalysis
+ * @tc.desc: test fullAnalysisEnable is applied to g_fullRecord.
+ * @tc.type: FUNC
+ */
+HWTEST_F(HookSocketClientTest, ProtocolProcWithFullAnalysis, TestSize.Level0)
+{
+    ClientConfig config;
+    config.fullAnalysisEnable = true;
+    ClientConfigIpc configIpc = MakeClientConfigIpc(config);
+    SocketContext socketContext;
+    HookSocketClient hookClient(1, &g_ClientConfigTest, nullptr);
+    auto ptr = reinterpret_cast<const int8_t*>(&configIpc);
+    g_fullRecord = false;
+    EXPECT_TRUE(hookClient.ProtocolProc(socketContext, 0, ptr, sizeof(configIpc)));
+    EXPECT_TRUE(g_fullRecord);
+    g_fullRecord = false;
 }
 
 /*
@@ -365,5 +413,29 @@ HWTEST_F(HookSocketClientTest, HandleSimplifiedNmdDumpRequestInvalidFd, TestSize
     HookSocketClient hookClient(1, &g_ClientConfigTest, nullptr);
     SocketContext context;
     EXPECT_FALSE(hookClient.HandleSimplifiedNmdDumpRequest(context));
+}
+
+/*
+ * @tc.name: ReadyFdFailureRetriesOnlyFd
+ * @tc.desc: a failed fd handoff retries only the fd without another READY header
+ * @tc.type: FUNC
+ */
+HWTEST_F(HookSocketClientTest, ReadyFdFailureRetriesOnlyFd, TestSize.Level0)
+{
+    int sockets[2] = {-1, -1};
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), 0);
+    ClientConfig config;
+    HookSocketClient hookClient(1, &config, nullptr);
+    hookClient.unixSocketClient_ = std::make_shared<UnixSocketClient>();
+    hookClient.unixSocketClient_->socketHandle_ = sockets[0];
+    EXPECT_FALSE(hookClient.SendCacheFileEvent(0, CACHE_FILE_READY, -1));
+    EXPECT_EQ(hookClient.readyHeaderFileIndex_, 0);
+    int sentFd = open("/dev/null", O_RDONLY);
+    ASSERT_GE(sentFd, 0);
+    EXPECT_TRUE(hookClient.SendCacheFileEvent(0, CACHE_FILE_READY, sentFd));
+    EXPECT_EQ(hookClient.readyHeaderFileIndex_, INVALID_CACHE_FILE_INDEX);
+    close(sentFd);
+    ExpectReadyHeaderAndFd(sockets[1]);
+    close(sockets[1]);
 }
 } // namespace

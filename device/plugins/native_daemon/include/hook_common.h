@@ -34,6 +34,8 @@
 #include <unordered_map>
 #include <vector>
 
+extern bool g_fullRecord;
+
 #define MAX_THREAD_NAME (32)
 #define MAX_UNWIND_DEPTH (100)
 #define MAX_ASYNC_CHAIN_LAYERS (17)
@@ -269,6 +271,9 @@ struct alignas(8) AsyncStackData : public BaseStackRawData { // 8 is 8 bit
     uint32_t nestedAsyncCount;
     uint64_t nestedAsyncIds[MAX_ASYNC_CHAIN_LAYERS];
     uint64_t nestedAsyncTypes[MAX_ASYNC_CHAIN_LAYERS];
+    // minimum valid async record: up to nestedAsyncCount plus tail padding before nestedAsyncIds
+    static constexpr uint32_t MIN_SIZE = sizeof(BaseStackRawData) + sizeof(uint64_t) * 2 +
+                                         sizeof(uint32_t) * 2;
 };
 
 struct alignas(8) StackRawData: public BaseStackRawData { // 8 is 8 bit

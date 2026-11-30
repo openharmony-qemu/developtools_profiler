@@ -325,6 +325,7 @@ uint32_t HookRecordFactory::GetOriginStackDataSize(const int8_t sharedMemData[],
 bool HookRecordFactory::InitRawStack(RawStackPtr rawStack, const int8_t sharedMemData[], uint32_t& size,
     bool storeData, const SaveMemTagCallBack& callback)
 {
+    rawStack->originSize = size;
     if (storeData) {
         uint32_t originDataSize = GetOriginStackDataSize(sharedMemData, size);
         rawStack->baseStackData.resize(originDataSize);
@@ -348,9 +349,10 @@ bool HookRecordFactory::CheckSizeByType(uint16_t type, uint32_t size)
         bool needAsyncStackData = (type == MALLOC_MSG || type == FREE_MSG || type == MMAP_MSG ||
                                     type == MMAP_FILE_PAGE_MSG || type == MEMORY_USING_MSG ||
                                     type == MEMORY_UNUSING_MSG);
-        if (needAsyncStackData && size < sizeof(AsyncStackData)) {
-            PROFILER_LOG_ERROR(LOG_CORE, "GetHookRecord type %u size %u is less than AsyncStackData size %zu",
-                               type, size, sizeof(AsyncStackData));
+        constexpr uint32_t minAsyncSize = AsyncStackData::MIN_SIZE;
+        if (needAsyncStackData && size < minAsyncSize) {
+            PROFILER_LOG_ERROR(LOG_CORE, "GetHookRecord type %u size %u is less than min async size %u",
+                               type, size, minAsyncSize);
             return false;
         }
     }
