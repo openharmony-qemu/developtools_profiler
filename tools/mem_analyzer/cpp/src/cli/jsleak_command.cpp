@@ -40,7 +40,7 @@ class JsleakCommand final : public ICommand {
 public:
     std::string Name() const override { return "jsleak"; }
     std::string Alias() const override { return "jl"; }
-    std::string Description() const override { return "Process heapsnapshot/rawheap files"; }
+    std::string Description() const override { return "Process heapsnapshot/rawheap file"; }
     int Order() const override { return 30; }
 
     void Bind(CliParser& sub, GlobalOptions& g) override
@@ -48,7 +48,7 @@ public:
         // 注意：jsleak 不注册 -p/--parse-only（保持既有 CLI 契约不变），
         // 因此这里不用 bind_common_options。
         sub.SetUsage("[options] <snapshot>")
-            .AddPositional("files", opt_.inputFile, "Path to .heapsnapshot/.rawheap file")
+            .AddPositional("file", opt_.inputFile, "Path to .heapsnapshot/.rawheap file")
             .AddOption("-b,--baseline", opt_.baselineFile, "Baseline snapshot for comparison", &opt_.baselineProvided)
             .AddOption("-d,--out-dir", g.outDir, "Output result directory")
             .AddSwitch("-o,--auto-open", g.autoOpen, "Open result file after processing");

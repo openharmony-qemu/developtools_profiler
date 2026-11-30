@@ -36,7 +36,7 @@ class TshandleCommand final : public ICommand {
 public:
     std::string Name() const override { return "tshandle"; }
     std::string Alias() const override { return "th"; }
-    std::string Description() const override { return "Process tshandle zip files"; }
+    std::string Description() const override { return "Process tshandle zip file"; }
     int Order() const override { return 20; }
 
     void Bind(CliParser& sub, GlobalOptions& g) override
@@ -48,7 +48,7 @@ public:
                 "Source map file or directory (sourceMaps.map / *.map) to deobfuscate heapsnapshot paths")
             .AddOption("--namecache", opt_.nameCacheDir,
                 "nameCache file or directory (nameCache.json) to deobfuscate heapsnapshot names")
-            .AddPositional("files", opt_.files, "Zip files to process");
+            .AddPositional("file", opt_.files, "Zip files to process");
     }
 
     int Run(const GlobalOptions& g) override

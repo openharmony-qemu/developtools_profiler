@@ -25,6 +25,8 @@ profiler 子命令功能 / 集成测试脚本。
     handle / ah / local / lh）
   - 选项组合测试（-o 自动报告 / -d 自定义输出目录 / -t 显式时长 /
     --device 显式设备 / snapshot 持续模式 / --verbose 调试日志）
+  - fd 权限失败专项（fd_permission：权限校验失败时静默跳过 fd 快照导出，
+    权限校验成功及 smaps 路径行为保持不变；需非 root 设备 + lsof 权限失败的目标 app）
   - 采集产出文件验证
 
 适配 Windows / Linux / macOS。测试应用可通过 --bundle 参数传入，默认为「抖音」。
@@ -45,6 +47,10 @@ profiler 子命令功能 / 集成测试脚本。
 
   # 只跑特定测试套件
   python build/test_profiler.py --suites help,negative,list_apps,capture,alias,combo
+
+  # fd 权限失败专项套件（需要非 root 设备 + 目标 app 的 lsof 权限失败）
+  # 目标测试进程通过 --bundle 参数传入
+  python build/test_profiler.py --suites fd_permission --bundle <bundle>
 
   # 指定采集时长（秒）
   python build/test_profiler.py --duration 15
@@ -493,11 +499,14 @@ class TestCase:
                  expect_stderr_contains: Optional[str] = None,
                  expect_stdout_contains: Optional[str] = None,
                  expect_not_contains: Optional[str] = None,
+                 expect_not_contains_all: Optional[List[str]] = None,
                  timeout: int = 300,
                  cwd: Optional[str] = None,
                  verify_output: Optional[Any] = None,
                  out_dir: Optional[Path] = None,
-                 note: str = ""):
+                 note: str = "",
+                 skip_reason: str = "",
+                 setup: Optional[Any] = None):
         self.name = name
         self.suite = suite
         self.cmd = cmd
@@ -505,11 +514,21 @@ class TestCase:
         self.expect_stderr_contains = expect_stderr_contains
         self.expect_stdout_contains = expect_stdout_contains
         self.expect_not_contains = expect_not_contains
+        self.expect_not_contains_all = expect_not_contains_all or []
         self.timeout = timeout
         self.cwd = cwd
         self.verify_output = verify_output  # callable(session_dir) -> (bool, str)
         self.out_dir = out_dir
         self.note = note
+        # 非空时不执行命令，直接标记 SKIP（用于前置探针未满足的用例，
+        # 例如设备不处于目标权限状态、控制组目标不可用）。
+        self.skip_reason = skip_reason
+        # 可选的执行前准备钩子：setup() -> str。在命令执行前调用，
+        # 返回空串继续执行；返回非空则按返回值 SKIP。
+        # 用于「构建期与执行期有时差」的场景：控制组进程必须在用例
+        # 执行前一刻拉起（全量套件下 fd_permission 是最后一个套件，
+        # 构建期探针拉起的进程可能在执行前就到期退出）。
+        self.setup = setup
 
 
 def run_test_case(tc: TestCase) -> TestResult:
@@ -534,6 +553,20 @@ def run_test_case(tc: TestCase) -> TestResult:
     log(f"    CMD: {cmd_str}")
     if tc.note:
         log(f"    NOTE: {tc.note}")
+
+    # 前置探针未满足：直接标记 SKIP，不执行命令
+    if tc.skip_reason:
+        result.mark_skip(tc.skip_reason)
+        log(f"    VERDICT: SKIP — {tc.skip_reason}")
+        return result
+
+    # 执行前准备钩子：失败（返回非空原因）同样 SKIP
+    if tc.setup:
+        setup_skip = tc.setup()
+        if setup_skip:
+            result.mark_skip(setup_skip)
+            log(f"    VERDICT: SKIP — {setup_skip}")
+            return result
 
     start = time.time()
     try:
@@ -590,6 +623,14 @@ def run_test_case(tc: TestCase) -> TestResult:
         found = tc.expect_not_contains.lower() in combined.lower()
         result.add_check("output_not_contains", not found,
                          f"expect '{tc.expect_not_contains}' absent: "
+                         f"{'OK (absent)' if not found else 'FAIL (present)'}")
+
+    # --- Check 4b: output does NOT contain any forbidden text (多条) ---
+    for forbidden in tc.expect_not_contains_all:
+        combined = result.stderr + result.stdout
+        found = forbidden.lower() in combined.lower()
+        result.add_check(f"not_contains[{forbidden}]", not found,
+                         f"expect '{forbidden}' absent: "
                          f"{'OK (absent)' if not found else 'FAIL (present)'}")
 
     # --- Check 5: output file verification ---
@@ -1013,6 +1054,395 @@ def _verify_html_report(out_dir: Path) -> Tuple[bool, str]:
 
 
 # ============================================================
+# fd 权限失败专项套件（fd_permission）
+# ============================================================
+# 验证目标：profiler -c fd 在 lsof 权限校验失败（非 root 设备 + 其他 uid 进程）
+# 时应当【静默跳过】fd 快照导出：不落盘 fds_*.txt、不打印任何 fd 导出相关日志，
+# 且采集本身不受影响；权限校验成功时保持原有流程（导出 + 打日志）。
+# 该优化只作用于 fd 采集——smaps（hidumper --mem-smaps）路径行为保持不变，
+# 由对照组用例覆盖。
+
+# 权限失败标记：与 C++ 侧 DetectPermissionError 的 markers 保持一致（小写匹配）
+PERMISSION_MARKERS = [
+    "permission check failed",
+    "debug-signed application",
+    "permission denied",
+    "operation not permitted",
+    "no permission",
+    "not permitted",
+    "access denied",
+]
+
+# 主用例断言：权限失败时这些文本都不得出现在输出里
+FD_SILENT_SKIP_FORBIDDEN = [
+    "FD snapshot exported",        # 导出成功日志（Logok）与结束汇总（Logi）
+    "failed to export fds",        # 采集开始导出失败警告（Logw）
+    "fds export failed",           # 采集结束导出失败警告（Logw）
+    "permission check failed",     # 权限中止错误（fd 不应触发采集中止）
+]
+
+
+def _hdc_cmd_prefix(device_id: Optional[str]) -> List[str]:
+    """构造 hdc 命令前缀（多设备时显式 -t）。"""
+    prefix = ["hdc"]
+    if device_id:
+        prefix.extend(["-t", device_id])
+    return prefix
+
+
+def run_hdc_shell(device_id: Optional[str], shell_cmd: str,
+                  timeout: int = 25) -> subprocess.CompletedProcess:
+    """在目标设备上执行一条 shell 命令（stdout 为命令输出）。"""
+    return run_cmd(_hdc_cmd_prefix(device_id) + ["shell", shell_cmd],
+                   timeout=timeout, capture=True, label="probe")
+
+
+def _first_pid(pidof_output: str) -> str:
+    """取 pidof 输出的第一个数字 pid。"""
+    for tok in pidof_output.split():
+        if tok.isdigit():
+            return tok
+    return ""
+
+
+def _first_output_line(output: str) -> str:
+    """取 hdc shell 输出的第一个非空行。
+
+    hdc 客户端可能把 "[W]... FreeChannelContinue ..." 等告警追加到
+    stdout（在命令输出之后），整串 strip 判等会被告警干扰。
+    """
+    for line in output.splitlines():
+        line = line.strip()
+        if line:
+            return line
+    return ""
+
+
+def _has_permission_marker(output: str) -> bool:
+    """判断设备命令输出是否命中权限失败标记（大小写不敏感）。"""
+    lowered = output.lower()
+    return any(m in lowered for m in PERMISSION_MARKERS)
+
+
+def probe_fd_permission_state(device_id: Optional[str], bundle: str, duration: int) -> Dict[str, Any]:
+    """fd_permission 套件前置探针。
+
+    确认设备处于『fd 采集权限校验失败』状态，并确定权限校验可通过的
+    控制组目标，返回状态字典：
+      app_pid        目标 app 的 pid（空 = app 未运行）
+      fd_denied      lsof -p <app_pid> 是否权限失败（套件前提）
+      smaps_denied   hidumper --mem-smaps 是否权限失败（决定对照组期望）
+      is_root        hdc shell 是否为 root（uid 0）
+      control_target 控制组目标进程名（None = 不可用，控制组用例将 SKIP）：
+                     root 设备 -> bundle 本身（lsof 权限天然通过）；
+                     非 root   -> "setsid"（shell 自有进程，机制可用时）
+      notes          探针过程备注
+    """
+    state: Dict[str, Any] = {
+        "app_pid": "",
+        "fd_denied": False,
+        "smaps_denied": False,
+        "is_root": False,
+        "control_target": None,
+        "notes": [],
+    }
+
+    # 0. root 检测：root 的 hdc shell 对任何进程的 lsof 都无权限障碍
+    r = run_hdc_shell(device_id, "id -u", timeout=10)
+    state["is_root"] = _first_output_line(r.stdout) == "0"
+    if state["is_root"]:
+        state["notes"].append("device hdc shell is root (uid 0): lsof never fails on this device")
+
+    # 1. 目标 app 是否在运行
+    r = run_hdc_shell(device_id, f"pidof {bundle}", timeout=15)
+    state["app_pid"] = _first_pid(r.stdout)
+    if not state["app_pid"]:
+        state["notes"].append(f"target app '{bundle}' not running (pidof empty)")
+        return state
+
+    # 2. fd 前提：lsof -p <app_pid> 是否权限失败
+    r = run_hdc_shell(device_id, f"lsof -p {state['app_pid']} 2>&1 | head -10")
+    state["fd_denied"] = _has_permission_marker(r.stdout)
+    if not state["fd_denied"]:
+        state["notes"].append("lsof output has no permission markers — device is NOT in the "
+            "fd-permission-failure state this suite requires")
+
+    # 3. smaps 状态：hidumper --mem-smaps 是否权限失败（影响对照组期望）
+    r = run_hdc_shell(device_id, f"hidumper --mem-smaps {state['app_pid']} 2>&1 | head -10")
+    state["smaps_denied"] = _has_permission_marker(r.stdout)
+
+    # 4. 控制组目标。
+    #    root 设备：app 本身就是天然的「权限通过」目标，直接使用；
+    #    非 root 设备：需要 shell 用户自有进程（lsof 可列出其 fd）。
+    #    这里只验证 setsid 机制在本设备是否可行（短命进程）；正式供
+    #    采集使用的进程由控制组用例的 setup 钩子在执行前一刻拉起——
+    #    全量套件下本套件排在最后，构建期与执行期可能相隔十几分钟，
+    #    构建期拉起的进程会在执行前到期退出。
+    if state["is_root"]:
+        state["control_target"] = bundle
+        state["notes"].append(f"control target: the app itself '{bundle}' (root lsof has no permission barrier)")
+    else:
+        run_hdc_shell(
+            device_id,
+            "setsid sleep 60 </dev/null >/dev/null 2>&1 & sleep 1; pidof setsid",
+            timeout=15)
+        r = run_hdc_shell(device_id, "pidof setsid", timeout=15)
+        probe_pid = _first_pid(r.stdout)
+        if probe_pid:
+            r = run_hdc_shell(device_id, f"lsof -p {probe_pid} 2>&1 | head -5")
+            if r.stdout and not _has_permission_marker(r.stdout):
+                state["control_target"] = "setsid"
+                state["notes"].append("control target ready: setsid (probe validated; the live "
+                    "process is spawned by the case setup hook)")
+            else:
+                state["notes"].append(f"control target pid {probe_pid} failed lsof validation")
+        else:
+            state["notes"].append("no shell-owned setsid process available")
+
+    return state
+
+
+def _verify_fd_silent_skip(out_dir: Path) -> Tuple[bool, str]:
+    """主用例产出验证：会话目录有主数据 htrace，但没有任何 fds_*.txt。"""
+    session_dir = find_session_dir(out_dir)
+    if not session_dir:
+        return False, f"no session directory found in {out_dir}"
+    fds_files = list(session_dir.glob("fds_*.txt"))
+    if fds_files:
+        return False, (f"fds_*.txt must NOT be exported on permission failure, "
+                       f"found: {[f.name for f in fds_files]}")
+    htrace = list(session_dir.glob("mem_analyzer_hiprofiler_data_*.htrace"))
+    if not htrace:
+        return False, (f"main htrace missing in {session_dir} "
+                       f"(capture itself must not be affected); "
+                       f"contents: {[f.name for f in session_dir.iterdir()]}")
+    return True, (f"no fds_*.txt (silent skip OK); main data present: "
+                  f"{[f.name for f in htrace]}")
+
+
+def _verify_fd_export_ok(out_dir: Path) -> Tuple[bool, str]:
+    """控制组产出验证：权限校验通过时 fds_*.txt 与主数据 htrace 都应存在。"""
+    session_dir = find_session_dir(out_dir)
+    if not session_dir:
+        return False, f"no session directory found in {out_dir}"
+    fds_files = list(session_dir.glob("fds_*.txt"))
+    if not fds_files:
+        return False, (f"fds_*.txt expected when permission check passes, "
+                       f"none in {session_dir}; "
+                       f"contents: {[f.name for f in session_dir.iterdir()]}")
+    htrace = list(session_dir.glob("mem_analyzer_hiprofiler_data_*.htrace"))
+    if not htrace:
+        return False, f"main htrace missing in {session_dir}"
+    return True, f"fds exported: {[f.name for f in fds_files]}; htrace present"
+
+
+def _verify_smaps_export_ok(out_dir: Path) -> Tuple[bool, str]:
+    """对照组产出验证：smaps 路径行为保持不变（导出 smaps_*.txt + htrace）。"""
+    session_dir = find_session_dir(out_dir)
+    if not session_dir:
+        return False, f"no session directory found in {out_dir}"
+    smaps_files = list(session_dir.glob("smaps_*.txt"))
+    if not smaps_files:
+        return False, (f"smaps_*.txt expected (smaps path must be unaffected), "
+                       f"none in {session_dir}; "
+                       f"contents: {[f.name for f in session_dir.iterdir()]}")
+    htrace = list(session_dir.glob("mem_analyzer_hiprofiler_data_*.htrace"))
+    if not htrace:
+        return False, f"main htrace missing in {session_dir}"
+    return True, f"smaps exported: {[f.name for f in smaps_files]}; htrace present"
+
+
+def make_control_setup(device_id: Optional[str], duration: int):
+    """控制组用例的执行前准备钩子（仅非 root 设备的 setsid 目标使用）。
+
+    在用例执行前一刻拉起全新的 setsid 进程，避免「构建期拉起、执行期
+    已到期退出」的时差问题（全量套件下 fd_permission 排在最后，构建期
+    与执行期可能相隔十几分钟）。返回空串表示就绪，非空为 SKIP 原因。
+    进程存活 duration + 余量，到期自动退出，无需清理。
+    """
+    def setup() -> str:
+        # 清理历史残留（上一轮遗留、可能即将退出），确保 pidof 命中新进程
+        run_hdc_shell(device_id, "pkill setsid 2>/dev/null", timeout=10)
+        live_s = max(600, duration + 120)
+        run_hdc_shell(
+            device_id,
+            f"setsid sleep {live_s} </dev/null >/dev/null 2>&1 & sleep 1; "
+            "pidof setsid",
+            timeout=15)
+        r = run_hdc_shell(device_id, "pidof setsid", timeout=15)
+        control_pid = _first_pid(r.stdout)
+        if not control_pid:
+            return "control setup failed: setsid process did not start"
+        r = run_hdc_shell(device_id, f"lsof -p {control_pid} 2>&1 | head -5")
+        if not r.stdout or _has_permission_marker(r.stdout):
+            return (f"control setup failed: lsof validation failed "
+                    f"for pid {control_pid}")
+        log(f"    [setup] control target ready: setsid pid {control_pid} "
+            f"(live {live_s}s)")
+        return ""
+    return setup
+
+
+def _case_out_dir(out_base: Path, name: str) -> Path:
+    """创建并返回用例输出目录 out_base/<name>。"""
+    out_dir = out_base / name
+    out_dir.mkdir(parents=True, exist_ok=True)
+    return out_dir
+
+
+def _profiler_cmd(exe: Path, category: str, duration: int,
+                  out_dir: Path, target: str) -> List[str]:
+    """构造一条 mem-analyzer profiler 采集命令行。"""
+    return [str(exe), "profiler", "-c", category, "-t", str(duration),
+            "-d", str(out_dir), target]
+
+
+def _app_state_skip_reason(probe: Dict[str, Any]) -> str:
+    """前提自检/主用例的 SKIP 原因（app 运行且 lsof 权限失败时为空）。"""
+    if probe.get("app_pid") and probe.get("fd_denied"):
+        return ""
+    return "; ".join(probe.get("notes", [])) or \
+        "device not in fd-permission-failure state"
+
+
+def _fdperm_probe_case(bundle: str, device_id: Optional[str],
+                       probe: Dict[str, Any]) -> TestCase:
+    """用例 1（前提自检）：直接 lsof 目标 app，输出应含权限错误标记。"""
+    probe_cmd = _hdc_cmd_prefix(device_id) + [
+        "shell", f"lsof -p $(pidof {bundle}) 2>&1 | head -10"]
+    return TestCase(
+        name="probe: lsof on target app fails with permission error",
+        suite="fd_permission",
+        cmd=probe_cmd,
+        expect_exit_zero=True,
+        expect_stdout_contains="permission denied",
+        timeout=60,
+        note="前置自检：非 root 设备上 lsof -p <app_pid> 输出应含权限错误标记",
+        skip_reason=_app_state_skip_reason(probe))
+
+
+def _fdperm_main_case(exe: Path, bundle: str, duration: int,
+                      out_base: Path, probe: Dict[str, Any]) -> TestCase:
+    """用例 2（主用例）：fd 采集权限校验失败时静默跳过快照导出。"""
+    out_dir = _case_out_dir(out_base, "fdperm_app_fd")
+    return TestCase(
+        name="fd capture: silent skip when permission check fails",
+        suite="fd_permission",
+        cmd=_profiler_cmd(exe, "fd", duration, out_dir, bundle),
+        expect_exit_zero=True,
+        expect_not_contains_all=FD_SILENT_SKIP_FORBIDDEN,
+        timeout=duration + 120,
+        out_dir=out_dir,
+        verify_output=_verify_fd_silent_skip,
+        note="权限校验失败：不导出 fds_*.txt、不打印 fd 导出相关日志，"
+             "采集本身正常完成（主数据 htrace 仍应落盘）",
+        skip_reason=_app_state_skip_reason(probe))
+
+
+def _fdperm_contrast_case(exe: Path, bundle: str, duration: int,
+                          out_base: Path, probe: Dict[str, Any]) -> TestCase:
+    """用例 3（对照组）：dma 采集验证 smaps 路径行为保持不变。"""
+    out_dir = _case_out_dir(out_base, "fdperm_app_dma")
+    cmd = _profiler_cmd(exe, "dma", duration, out_dir, bundle)
+    app_skip = "" if probe.get("app_pid") else \
+        f"target app '{bundle}' not running"
+    if probe.get("smaps_denied"):
+        # smaps 也权限失败：既有行为是记录原因并中止采集（不受 fd 优化影响）
+        return TestCase(
+            name="contrast: smaps path keeps permission abort",
+            suite="fd_permission",
+            cmd=cmd,
+            expect_exit_zero=False,
+            expect_stderr_contains="permission check failed",
+            expect_not_contains_all=["Smaps exported"],
+            timeout=duration + 120,
+            out_dir=out_dir,
+            note="smaps 权限失败设备：应保持既有中止行为（报权限错误、不导出）",
+            skip_reason=app_skip)
+    # 本设备 smaps 权限正常：应照常导出 smaps_*.txt 并打印日志
+    return TestCase(
+        name="contrast: smaps path keeps export and logs",
+        suite="fd_permission",
+        cmd=cmd,
+        expect_exit_zero=True,
+        expect_stderr_contains="Smaps exported",
+        timeout=duration + 120,
+        out_dir=out_dir,
+        verify_output=_verify_smaps_export_ok,
+        note="同一 app 的 smaps（hidumper）路径不受 fd 优化影响："
+             "照常导出 smaps_*.txt 并打印日志",
+        skip_reason=app_skip)
+
+
+def _fdperm_control_case(exe: Path, bundle: str, duration: int,
+                         out_base: Path, device_id: Optional[str],
+                         probe: Dict[str, Any]) -> TestCase:
+    """用例 4（控制组）：fd 采集权限校验通过时保持原有导出流程。"""
+    out_dir = _case_out_dir(out_base, "fdperm_control_fd")
+    control_target = probe.get("control_target")
+    if control_target and probe.get("is_root"):
+        # root 设备：目标就是 app 本身（lsof 无权限障碍），无需 setup
+        target, skip, setup = control_target, "", None
+        note = ("root 设备：目标 app 的 lsof 无权限障碍 —— "
+                "应保持原有流程：导出 fds_*.txt 并打印 "
+                "\"FD snapshot exported\"")
+    elif control_target:
+        # 非 root：shell 自有进程，由 setup 钩子在执行前一刻现场拉起
+        setup = make_control_setup(device_id, duration)
+        target, skip = control_target, ""
+        note = ("shell 自有进程（lsof 权限正常，setup 现场拉起）："
+                "应保持原有流程 —— 导出 fds_*.txt 并打印 "
+                "\"FD snapshot exported\"")
+    else:
+        target, setup = bundle, None
+        skip = ("control target unavailable: " +
+                ("; ".join(n for n in probe.get("notes", [])
+                           if "control" in n) or
+                 "no process with listable fds"))
+        note = "权限通过目标不可用"
+    return TestCase(
+        name="control: fd capture exports when permission check passes",
+        suite="fd_permission",
+        cmd=_profiler_cmd(exe, "fd", duration, out_dir, target),
+        expect_exit_zero=True,
+        expect_stderr_contains="FD snapshot exported",
+        timeout=duration + 120,
+        out_dir=out_dir,
+        verify_output=_verify_fd_export_ok,
+        note=note,
+        skip_reason=skip,
+        setup=setup)
+
+
+def suite_fd_permission_tests(exe: Path, bundle: str, duration: int,
+                              out_base: Path, device_id: Optional[str],
+                              probe: Dict[str, Any]) -> List[TestCase]:
+    """fd 权限失败专项用例。
+
+    前提（由探针保证）：目标 app 在运行且 lsof -p 对其权限失败
+    （非 root 设备）。用例：
+      1. 前提自检：直接 lsof 目标 app，输出应含权限标记；
+      2. 主用例：fd 采集 —— 静默跳过导出（无 fds 文件、无任何相关日志），
+         采集本身正常完成（exit 0 + 主数据 htrace 落盘）；
+      3. 对照组：dma 采集同一 app —— smaps 路径不受本次优化影响
+         （本设备 smaps 权限正常 → 应照常导出并打印日志；
+          若设备 smaps 也权限失败 → 应保持既有『中止采集并报错』行为）；
+      4. 控制组：fd 采集权限校验可通过的目标 ——
+         应保持原有流程：导出 fds_*.txt 并打印 "FD snapshot exported"。
+         root 设备：目标就是 app 本身（lsof 无权限障碍）；
+         非 root 设备：目标是 setup 钩子现场拉起的 shell 自有 setsid 进程。
+    根因说明：root 设备上 fd 权限失败状态不可复现，用例 1/2 会 SKIP；
+    此时用例 4 恰好覆盖『权限通过』分支（app 目标），套件仍有价值。
+    """
+    return [
+        _fdperm_probe_case(bundle, device_id, probe),
+        _fdperm_main_case(exe, bundle, duration, out_base, probe),
+        _fdperm_contrast_case(exe, bundle, duration, out_base, probe),
+        _fdperm_control_case(exe, bundle, duration, out_base, device_id, probe),
+    ]
+
+
+# ============================================================
 # 报告输出
 # ============================================================
 def print_summary(results: List[TestResult], report_path: Path):
@@ -1041,7 +1471,13 @@ def print_summary(results: List[TestResult], report_path: Path):
         s_failed = sum(1 for r in suite_results if not r.passed and not r.skipped)
         s_skipped = sum(1 for r in suite_results if r.skipped)
         s_total = len(suite_results)
-        status = "ALL PASS" if s_failed == 0 and s_skipped == 0 else "HAS FAILURES"
+        # 纯 SKIP 不算失败：失败为 0 时按「无失败（含 N 个跳过）」呈现
+        if s_failed == 0 and s_skipped == 0:
+            status = "ALL PASS"
+        elif s_failed == 0:
+            status = f"NO FAILURES ({s_skipped} skipped)"
+        else:
+            status = "HAS FAILURES"
         log(f"\n  [{suite_name}] {s_passed}/{s_total} passed, "
             f"{s_failed} failed, {s_skipped} skipped  ({status})")
         for r in suite_results:
@@ -1104,9 +1540,10 @@ DEFAULT_DURATION = 10
 DEFAULT_TIMEOUT_CAPTURE = 300  # 单次采集默认超时（秒）
 DEFAULT_COOLDOWN = 5  # 采集间冷却秒数（等 hiprofilerd 清理上一个会话）
 
-ALL_SUITE_NAMES = ["help", "negative", "list_apps", "capture", "alias", "combo"]
+ALL_SUITE_NAMES = ["help", "negative", "list_apps", "capture", "alias", "combo",
+                   "fd_permission"]
 # 涉及设备采集的套件——这些测试之间需要冷却
-CAPTURE_SUITES = {"capture", "alias", "combo"}
+CAPTURE_SUITES = {"capture", "alias", "combo", "fd_permission"}
 
 
 def parse_args() -> argparse.Namespace:
@@ -1315,6 +1752,21 @@ def main():
         cmb = suite_option_combo_tests(exe, args.bundle, args.duration, capture_out_base, device_id)
         all_tests.extend(cmb)
         log(f"  combo: {len(cmb)} cases")
+
+    if "fd_permission" in suites:
+        log("  Probing fd-permission device state...")
+        fd_probe = probe_fd_permission_state(device_id, args.bundle, args.duration)
+        log(f"    app_pid={fd_probe['app_pid'] or '<none>'}, "
+            f"fd_denied={fd_probe['fd_denied']}, "
+            f"smaps_denied={fd_probe['smaps_denied']}, "
+            f"is_root={fd_probe['is_root']}, "
+            f"control_target={fd_probe['control_target'] or '<none>'}")
+        for n in fd_probe["notes"]:
+            log(f"    [probe] {n}")
+        fdp = suite_fd_permission_tests(exe, args.bundle, args.duration,
+                                        capture_out_base, device_id, fd_probe)
+        all_tests.extend(fdp)
+        log(f"  fd_permission: {len(fdp)} cases")
 
     log(f"\n  Total: {len(all_tests)} test cases")
 

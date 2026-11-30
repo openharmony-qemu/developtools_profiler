@@ -221,15 +221,11 @@ struct MemRowSpec {
 };
 
 const MemRowSpec MEM_ROWS[] = {
-    {{"Total"},             &ProcessMetrics::pssKb,             true},
-    {{"native", "heap"},    &ProcessMetrics::nativeHeapKb,     false},
-    {{"ark", "ts", "heap"}, &ProcessMetrics::arktsHeapKb,      false},
-    {{"Graph"},             &ProcessMetrics::dmaGraphKb,       false},
-    {{"AnonPage", "other"}, &ProcessMetrics::anonPageOtherKb, false},
-    {{".so"},               &ProcessMetrics::soKb,              false},
-    {{"GL"},                &ProcessMetrics::glKb,              false},
-    {{".hap"},              &ProcessMetrics::hapKb,             false},
-    {{"arkweb-pa", "heap"}, &ProcessMetrics::arkwebPaKb,       false},
+    {{"Total"}, &ProcessMetrics::pssKb, true}, {{"native", "heap"}, &ProcessMetrics::nativeHeapKb, false},
+    {{"ark", "ts", "heap"}, &ProcessMetrics::arktsHeapKb, false}, {{"Graph"}, &ProcessMetrics::dmaGraphKb, false},
+    {{"AnonPage", "other"}, &ProcessMetrics::anonPageOtherKb, false}, {{".so"}, &ProcessMetrics::soKb, false},
+    {{"GL"}, &ProcessMetrics::glKb, false}, {{".hap"}, &ProcessMetrics::hapKb, false},
+    {{"arkweb-pa", "heap"}, &ProcessMetrics::arkwebPaKb, false},
     {{"FilePage", "other"}, &ProcessMetrics::filePageOtherKb, false},
 };
 
@@ -417,8 +413,13 @@ std::string DetectPermissionError(const std::string& output)
 // The captured output is written to <output_dir>/<prefix>_<timestamp>.txt
 // (binary mode). Returns the local path on success, or an empty string on
 // failure (unable to launch hdc / empty output / cannot open the file).
+// `permissionError` (smaps only) carries back a detected device-side
+// permission failure so the caller can abort the capture.
+// `permissionSkipped` (fds only) is set when the lsof output fails the
+// permission check: the export is skipped before any file is written, and
+// the caller must stay silent (no export, no log).
 std::string ExportProcessFile(const std::string& pid, const std::string& outputDir, const std::string& prefix,
-    std::string* permissionError = nullptr)
+    std::string* permissionError = nullptr, bool* permissionSkipped = nullptr)
 {
     const bool isFds = (prefix == "fds");
     const std::string deviceCmd = isFds ? ("lsof -p " + proc::ShellQuoteDevice(pid)) :
@@ -432,12 +433,20 @@ std::string ExportProcessFile(const std::string& pid, const std::string& outputD
     if (!cap.spawned || cap.output.empty()) {
         return "";
     }
-    // Permission probe: only for hidumper --mem-smaps (release-signed app
-    // detection). lsof -p on a non-root device routinely prints
-    // "Permission denied" for individual fds owned by other processes; that
-    // is normal non-root behaviour, NOT a release-signed-app failure, and
-    // must not abort the capture.
-    if (permissionError && !isFds) {
+    // Permission probe. smaps (hidumper --mem-smaps): a failure means the
+    // release-signed app cannot be tuned on this device — carry the reason
+    // back so the caller aborts the capture. fds (lsof -p): a failure means
+    // the shell user cannot list the target's fds, so the snapshot would
+    // contain no valid data — skip the export entirely (no file, no log) and
+    // let the capture itself continue.
+    if (isFds) {
+        if (!DetectPermissionError(cap.output).empty()) {
+            if (permissionSkipped != nullptr) {
+                *permissionSkipped = true;
+            }
+            return "";
+        }
+    } else if (permissionError != nullptr) {
         *permissionError = DetectPermissionError(cap.output);
     }
     const std::string localPath = PathToUtf8(
@@ -1246,7 +1255,13 @@ void ExportEndSnapshot(const std::string& pid, const std::string& outputDir,
         log::Logw("Warning: target process exited; skipping end-of-capture ", smapsPrefix, " export");
         return;
     }
-    const std::string path = ExportProcessFile(pid, outputDir, smapsPrefix);
+    // fds export: a permission failure skips the export silently (see
+    // ExportProcessFile); smaps keeps its warn-on-failure behaviour.
+    bool permSkipped = false;
+    const std::string path = ExportProcessFile(pid, outputDir, smapsPrefix, nullptr, &permSkipped);
+    if (permSkipped) {
+        return;
+    }
     if (!path.empty()) {
         RecordExportedFile(path, smapsPrefix, result);
     } else {
@@ -1305,8 +1320,8 @@ struct CaptureState {
     std::atomic<bool> freshRestartTriggered{false};
     std::atomic<bool> freshRestartActive{false};
 
-    // Permission probe: set by the first smaps/fds export. The device-side
-    // reason is guarded by mtx.
+    // Permission probe: set by the first smaps export (fds skips the export
+    // silently instead). The device-side reason is guarded by mtx.
     std::atomic<bool> permissionFailed{false};
     std::string permissionErrorMsg;   // guarded by mtx
 };
@@ -2024,7 +2039,13 @@ void MaybeStartSnapshotExport(const std::shared_ptr<CaptureState>& state,
     const std::string pidCopy = ctx.pid;
     exportState.startExportThread = std::thread([state, pidCopy, ctx, &exportState]() {
         std::string perr;
-        const std::string path = ExportProcessFile(pidCopy, ctx.outputDir, ctx.smapsPrefix, &perr);
+        bool permSkipped = false;
+        const std::string path = ExportProcessFile(pidCopy, ctx.outputDir, ctx.smapsPrefix, &perr, &permSkipped);
+        if (permSkipped) {
+            // fds export skipped for lack of permission: no file, no log, and
+            // the capture itself continues (only smaps aborts on permission).
+            return;
+        }
         if (!perr.empty()) {
             // First export already lacks permission: record the device-side
             // reason; once the countdown loop sees permission_failed it aborts
@@ -2066,7 +2087,7 @@ static bool CheckDeviceLost(const std::shared_ptr<CaptureState>& state)
 
 static bool CheckPermissionFailure(const std::shared_ptr<CaptureState>& state)
 {
-    // The first smaps/lsof export found a permission problem: abort the
+    // The first smaps export found a permission problem: abort the
     // capture immediately instead of idling through the countdown (a
     // release app on a non-root phone cannot be tuned; further captures
     // would only produce meaningless data).
@@ -2136,8 +2157,7 @@ static bool ShouldStopCapture(const HdcRunOptions& opts, const std::shared_ptr<C
     // exits immediately; a successful one stays attached until stop), or
     // its transcript reports failure, abort the countdown instead of
     // waiting out the full duration.
-    if (asyncStartMode &&
-        (state->spawnFailed || (state->done.load() && CaptureStartFailed(state)))) {
+    if (asyncStartMode && (state->spawnFailed || (state->done.load() && CaptureStartFailed(state)))) {
         return true;
     }
     if (CheckPermissionFailure(state)) {
@@ -2200,7 +2220,7 @@ void WaitForCapture(const HdcRunOptions& opts, const std::shared_ptr<CaptureStat
         }
         // Sleep up to 5s, waking every 100ms to stop promptly when hdc
         // finishes mid-interval, when the start command fails, when the
-        // first smaps/lsof export reports a permission failure, or when the
+        // first smaps export reports a permission failure, or when the
         // target device fails at the hdc level (pinned target).
         SleepTicks(PROGRESS_INTERVAL_TICKS, [&state, &flags]() {
             return (state->done.load() && (!flags.asyncStartMode || CaptureStartFailed(state))) ||
@@ -2469,7 +2489,7 @@ void FinalizeResults(const HdcRunOptions& opts, const std::shared_ptr<CaptureSta
     // log file).
     result.outputStreamed = flags.asyncStartMode && !state->spawnFailed;
 
-    // The first smaps/lsof export found a permission problem: the capture was
+    // The first smaps export found a permission problem: the capture was
     // already aborted in the countdown loop. Mark this run as failed and skip
     // the end-of-capture export and the result-file pull.
     const bool permissionAbort = !flags.snapshotMode && state->permissionFailed.load();
@@ -2867,8 +2887,7 @@ RunResult RunHdc(const HdcRunOptions& opts)
     }
 
     std::thread freshRestartThread;
-    if (!snapshotMode && opts.duration > 0 && !opts.processName.empty() &&
-        opts.requireFreshStart && opts.isApp) {
+    if (!snapshotMode && opts.duration > 0 && !opts.processName.empty() && opts.requireFreshStart && opts.isApp) {
         freshRestartThread = SpawnFreshRestart(state, opts.processName);
     }
 
