@@ -401,7 +401,6 @@ void* ohos_release_on_end(void*)
     }
     PROFILER_LOG_INFO(LOG_CORE, "ohos_release_on_end begin!");
     g_hookReady = false;
-    g_disableHook = true;
     if (g_hookClient != nullptr) {
         g_hookClient->SendEndMsg();
         PERF_PRINT_RESULTS();
@@ -411,6 +410,8 @@ void* ohos_release_on_end(void*)
     while (g_hookClientUseCount.load(std::memory_order_acquire) > 0) {
         std::this_thread::sleep_for(std::chrono::milliseconds(timeSleep));
     }
+    // SendEndMsg() is gated by g_disableHook, so set it true only after END_MSG is sent.
+    g_disableHook = true;
     (std::atomic_store)(&g_addrHandler, std::shared_ptr<AddressHandler>());
     g_hookClient = nullptr;
     DisableArkTsHookIfNeeded();
