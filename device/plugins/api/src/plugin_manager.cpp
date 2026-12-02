@@ -272,6 +272,8 @@ bool PluginManager::RemovePlugin(const std::string& pluginPath)
         pluginModules_.erase(itPluginModules);
     }
     pluginIds_.erase(it);
+    pluginPathAndNameMap_.erase(pluginPath);
+    scheduleTask_.erase(pluginName);
     return true;
 }
 
@@ -490,9 +492,12 @@ void PluginManager::SetNetworkProfilerStopCallback(std::function<void()> callbac
 bool PluginManager::StopAllPluginSession()
 {
     std::vector<uint32_t> vecPluginIds;
-    for (std::map<uint32_t, std::shared_ptr<PluginModule>>::iterator it = pluginModules_.begin();
-         it != pluginModules_.end(); ++it) {
-        vecPluginIds.push_back(it->first);
+    {
+        std::lock_guard<std::mutex> lock(modulesMutex_);
+        for (std::map<uint32_t, std::shared_ptr<PluginModule>>::iterator it = pluginModules_.begin();
+             it != pluginModules_.end(); ++it) {
+            vecPluginIds.push_back(it->first);
+        }
     }
     return StopPluginSession(vecPluginIds);
 }
@@ -558,6 +563,7 @@ bool PluginManager::PullResult(uint32_t pluginId, bool isProtobufSerialize)
     plugin->GetPluginName(name);
     plugin->GetPluginVersion(version);
     std::string pluginName = name;
+    CHECK_TRUE(size > 0, false, "PullResult failed! size is 0");
     int32_t length = 0;
     if (isProtobufSerialize) {
         std::unique_ptr<uint8_t[]> buffer = std::make_unique<uint8_t[]>(size);

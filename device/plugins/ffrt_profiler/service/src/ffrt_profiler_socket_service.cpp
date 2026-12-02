@@ -47,14 +47,15 @@ bool FfrtProfilerSocketService::StartService(const std::string& unixSocketName)
     return true;
 }
 
-void FfrtProfilerSocketService::GetPeerUcred(SocketContext &context, struct ucred &cred)
+bool FfrtProfilerSocketService::GetPeerUcred(SocketContext &context, struct ucred &cred)
 {
     int socketHandle = context.GetSocketHandle();
     socklen_t len = sizeof(struct ucred);
     if (getsockopt(socketHandle, SOL_SOCKET, SO_PEERCRED, &cred, &len) == -1) {
         PROFILER_LOG_ERROR(LOG_CORE, "GetPeerUcred getsockopt failed");
-        return;
+        return false;
     }
+    return true;
 }
 
 bool FfrtProfilerSocketService::ProtocolProc(SocketContext &context, uint32_t pnum, const int8_t *buf,
@@ -70,8 +71,11 @@ bool FfrtProfilerSocketService::ProtocolProc(SocketContext &context, uint32_t pn
     if (pid <= 0) {
         return false;
     }
-    struct ucred cred;
-    GetPeerUcred(context, cred);
+    struct ucred cred = {};
+    if (!GetPeerUcred(context, cred)) {
+        PROFILER_LOG_ERROR(LOG_CORE, "ProtocolProc get peer ucred failed");
+        return false;
+    }
     if (pid != static_cast<int32_t>(cred.pid)) {
         PROFILER_LOG_ERROR(LOG_CORE, "ProtocolProc check client pid failed");
         return false;
@@ -98,6 +102,7 @@ bool FfrtProfilerSocketService::ProtocolProc(SocketContext &context, uint32_t pn
 
 void FfrtProfilerSocketService::SetConfig(int32_t shmSize, int32_t flushCount, bool block, int32_t clockType)
 {
+    std::lock_guard<std::mutex> lock(mtx_);
     config_.shmSize = shmSize;
     config_.flushCount = flushCount;
     config_.block = block;

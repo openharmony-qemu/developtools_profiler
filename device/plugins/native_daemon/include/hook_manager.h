@@ -191,7 +191,7 @@ public:
     void RegisterFdForSa(uint32_t saFd);
     void WriteHookConfig();
     void DumpNmdInfo(const char* nmdResult);
-    void DumpGwpAsanInfo(uint8_t* data);
+    void DumpGwpAsanInfo(uint8_t* data, size_t dataLen);
     void SetHookpidAndNSpid(int32_t pid);
     int32_t GetHookpidByNSpid(int32_t nspid);
     std::string GetCmdArgs(const NativeHookConfig& traceConfig);

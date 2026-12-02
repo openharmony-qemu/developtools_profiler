@@ -14,6 +14,7 @@
  */
 #ifndef FTRACE_PARSE_HELPERS_H
 #define FTRACE_PARSE_HELPERS_H
+#include <cstdint>
 #include <string>
 #include <vector>
 #include "ftrace_common_type.h"
@@ -50,11 +51,22 @@ public:
         std::vector<T> retvalVec = {};
         size_t retvalSize = sizeof(unsigned long);
         size_t count = format.size / retvalSize;
+        // security: the field format comes from the kernel format file and may not match
+        // the actual event payload (e.g. truncated events); bound every read by the end
+        // of the event data instead of by the field itself.
+        auto dataEnd = data + size;
         for (size_t i = 0; i < count; i++) {
-            auto start = data + format.offset + i * retvalSize;
-            auto end = start + retvalSize;
+            uint64_t offset = static_cast<uint64_t>(format.offset) +
+                              static_cast<uint64_t>(i) * retvalSize;
+            if (offset > static_cast<uint64_t>(size) ||
+                static_cast<uint64_t>(size) - offset < retvalSize) {
+                break;
+            }
+            auto start = data + offset;
             T retval = {};
-            ReadData(start, end, &retval, retvalSize);
+            if (!ReadData(start, dataEnd, &retval, retvalSize)) {
+                break;
+            }
             retvalVec.push_back(retval);
         }
         return retvalVec;

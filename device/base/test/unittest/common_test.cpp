@@ -16,12 +16,15 @@
 #include <chrono>
 #include <csignal>
 #include <thread>
+#include <fstream>
+#include <string>
 #include <gtest/gtest.h>
 #include "common.h"
 #include "logging.h"
 #include <malloc.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <unistd.h>
 #include <climits>
 
 namespace {
@@ -358,6 +361,24 @@ HWTEST_F(CommonTest, CustomPopen, TestSize.Level1)
 }
 
 /**
+ * @tc.name: CustomPopenNormal
+ * @tc.desc: CustomPopen normal path with whitelisted command; the service process must
+ *           stay alive and the child must be reaped by CustomPclose.
+ * @tc.type: FUNC
+ */
+HWTEST_F(CommonTest, CustomPopenNormal, TestSize.Level1)
+{
+    std::vector<std::string> cmd = {"/system/bin/hilog", "hilog", "--help"};
+    volatile pid_t childPid = -1;
+    int pipeFds[2] = {-1, -1};
+    FILE* fp = COMMON::CustomPopen(cmd, "r", pipeFds, childPid, false);
+    ASSERT_NE(fp, nullptr);
+    char buffer[256] = {0};
+    (void)fgets(buffer, sizeof(buffer), fp);
+    EXPECT_GE(COMMON::CustomPclose(fp, pipeFds, childPid), 0);
+}
+
+/**
  * @tc.name: CommonTest
  * @tc.desc: IsNumeric and SplitString
  * @tc.type: FUNC
@@ -413,11 +434,66 @@ HWTEST_F(CommonTest, GetFullTracePath, TestSize.Level1)
     std::string demoName;
     std::string demoFileName = "demo.htrace";
     std::string fullPath = COMMON::GetFullTracePath(demoUid, demoPid, demoName, demoFileName);
-    // avoid outputing absolute path
-    EXPECT_NE(fullPath, "");
+    // empty processName + cmdline fallback may contain "/" — rejected by bundleName validation
+    EXPECT_EQ(fullPath, "");
     demoName = "demoName";
     fullPath = COMMON::GetFullTracePath(demoUid, demoPid, demoName, demoFileName);
     EXPECT_NE(fullPath, "");
+}
+
+/**
+ * @tc.name: GetFullTracePathInvalidBundleName
+ * @tc.desc: bundleName containing path traversal must be rejected
+ * @tc.type: FUNC
+ */
+HWTEST_F(CommonTest, GetFullTracePathInvalidBundleName, TestSize.Level1)
+{
+    pid_t demoUid = 100;
+    pid_t demoPid = 1;
+    std::string demoFileName = "demo.htrace";
+    // traversal sequences must be rejected
+    EXPECT_EQ(COMMON::GetFullTracePath(demoUid, demoPid, std::string("../../data/local/tmp"), demoFileName), "");
+    EXPECT_EQ(COMMON::GetFullTracePath(demoUid, demoPid, std::string("a/../b"), demoFileName), "");
+    // path separators must be rejected
+    EXPECT_EQ(COMMON::GetFullTracePath(demoUid, demoPid, std::string("com.example/app"), demoFileName), "");
+    EXPECT_EQ(COMMON::GetFullTracePath(demoUid, demoPid, std::string("/system/bin/app"), demoFileName), "");
+    // a valid bundle name still works
+    std::string fullPath = COMMON::GetFullTracePath(demoUid, demoPid, std::string("com.example.app"), demoFileName);
+    EXPECT_NE(fullPath, "");
+    EXPECT_EQ(fullPath.find(".."), std::string::npos);
+}
+
+/**
+ * @tc.name: IsProcessRunningSymlinkNotFollowed
+ * @tc.desc: IsProcessRunning must not follow a pre-existing symlink at the pid lock file path
+ * @tc.type: FUNC
+ */
+HWTEST_F(CommonTest, IsProcessRunningSymlinkNotFollowed, TestSize.Level1)
+{
+    char buffer[PATH_MAX + 1] = {0};
+    ASSERT_GT(readlink("/proc/self/exe", buffer, PATH_MAX), 0);
+    std::string processName = std::string(buffer).substr(std::string(buffer).find_last_of('/') + 1);
+    std::string target = "/data/local/tmp/ut_pid_lock_target";
+    std::string link = "/data/local/tmp/" + processName + ".pid";
+    ASSERT_TRUE(WriteFile(target, "SENSITIVE-CONTENT"));
+    unlink(link.c_str());
+    ASSERT_EQ(symlink(target.c_str(), link.c_str()), 0);
+
+    // open() with O_NOFOLLOW fails with ELOOP, so the lock file is not created through
+    // the symlink and the target content must remain untouched
+    int lockFileFd = -1;
+    bool running = COMMON::IsProcessRunning(lockFileFd);
+    EXPECT_FALSE(running);
+
+    // cleanup the possible stale lock file created by this run
+    unlink(link.c_str());
+
+    std::string content;
+    std::ifstream inFile(target);
+    std::getline(inFile, content);
+    inFile.close();
+    EXPECT_EQ(content, "SENSITIVE-CONTENT");
+    unlink(target.c_str());
 }
 
 /**

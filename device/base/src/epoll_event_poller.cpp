@@ -166,15 +166,22 @@ bool EpollEventPoller::Init()
     int epollFd = epoll_create1(EPOLL_CLOEXEC);
     CHECK_TRUE(epollFd >= 0, false, "epoll_create failed, %d!", errno);
     fdsan_exchange_owner_tag(epollFd, 0, PROFILER_FD_TAG);
-    fileDescriptors_.push_back(epollFd);
 
     int eventFd = eventfd(0, O_CLOEXEC | O_NONBLOCK);
-    CHECK_TRUE(eventFd >= 0, false, "create event fd failed, %d!", errno);
+    if (eventFd < 0) {
+        PROFILER_LOG_ERROR(LOG_CORE, "create event fd failed, %d!", errno);
+        fdsan_close_with_tag(epollFd, PROFILER_FD_TAG);
+        return false;
+    }
     fdsan_exchange_owner_tag(eventFd, 0, PROFILER_FD_TAG);
-    fileDescriptors_.push_back(eventFd);
 
     auto eventFdCtx = std::make_shared<EventContext>();
-    CHECK_NOTNULL(eventFdCtx, false, "create EventContext failed!");
+    if (eventFdCtx == nullptr) {
+        PROFILER_LOG_ERROR(LOG_CORE, "create EventContext failed!");
+        fdsan_close_with_tag(eventFd, PROFILER_FD_TAG);
+        fdsan_close_with_tag(epollFd, PROFILER_FD_TAG);
+        return false;
+    }
     eventFdCtx->fd = eventFd;
     eventFdCtx->onReadable = ([this] { this->OnNotify(); });
 
@@ -182,6 +189,10 @@ bool EpollEventPoller::Init()
     epollFd_ = epollFd;
     eventFd_ = eventFd;
     AddContextLocked(eventFdCtx);
+    // security: register fds only after every step above succeeded, so the
+    // destructor's Finalize (gated by state_ == INITIED) always closes them.
+    fileDescriptors_.push_back(epollFd);
+    fileDescriptors_.push_back(eventFd);
     PROFILER_LOG_INFO(LOG_CORE, "EpollEventPoller::Init %d done!", state_.load());
     state_ = INITIED;
     return true;

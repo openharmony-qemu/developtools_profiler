@@ -127,4 +127,77 @@ HWTEST_F(FtraceFieldParserTest, ParseStrField2, TestSize.Level0)
         EXPECT_EQ(actual, expect);
     }
 }
+
+/*
+ * @tc.name: ParseVectorIntFieldOutOfBounds
+ * @tc.desc: test ParseVectorIntField with field size larger than the actual event data;
+ *           reads must be bounded by the data size and never read out of bounds.
+ * @tc.type: FUNC
+ */
+HWTEST_F(FtraceFieldParserTest, ParseVectorIntFieldOutOfBounds, TestSize.Level0)
+{
+    // buffer holds only one 8-byte element
+    std::vector<uint8_t> data(sizeof(unsigned long), 0xAB);
+    std::vector<FieldFormat> fields;
+    FieldFormat format = {};
+    format.offset = 0;
+    // malicious/corrupted format claims 1024 elements while the data has only one
+    format.size = sizeof(unsigned long) * 1024;
+    format.filedType = FTRACE_NS::FIELD_TYPE_INT64;
+    fields.push_back(format);
+
+    auto values = FtraceFieldParser::ParseVectorIntField<uint64_t>(fields, 0, data.data(), data.size());
+    // only the bytes actually present in the buffer may be returned
+    EXPECT_EQ(values.size(), 1u);
+    if (values.size() == 1) {
+        EXPECT_EQ(values[0], 0xABABABABABABABABULL);
+    }
+}
+
+/*
+ * @tc.name: ParseVectorIntFieldOffsetOutOfBounds
+ * @tc.desc: test ParseVectorIntField with a field offset beyond the event data.
+ * @tc.type: FUNC
+ */
+HWTEST_F(FtraceFieldParserTest, ParseVectorIntFieldOffsetOutOfBounds, TestSize.Level0)
+{
+    std::vector<uint8_t> data(sizeof(unsigned long), 0x11);
+    std::vector<FieldFormat> fields;
+    FieldFormat format = {};
+    format.offset = 4096; // far beyond data.size()
+    format.size = sizeof(unsigned long);
+    format.filedType = FTRACE_NS::FIELD_TYPE_INT64;
+    fields.push_back(format);
+
+    auto values = FtraceFieldParser::ParseVectorIntField<uint64_t>(fields, 0, data.data(), data.size());
+    EXPECT_TRUE(values.empty());
+}
+
+/*
+ * @tc.name: ParseVectorIntFieldNormal
+ * @tc.desc: test ParseVectorIntField with a well-formed field.
+ * @tc.type: FUNC
+ */
+HWTEST_F(FtraceFieldParserTest, ParseVectorIntFieldNormal, TestSize.Level0)
+{
+    std::vector<uint8_t> data;
+    uint64_t expect[] = {1, 2, 3};
+    for (auto v : expect) {
+        size_t offset = data.size();
+        data.resize(data.size() + sizeof(uint64_t));
+        ASSERT_EQ(memcpy_s(data.data() + offset, sizeof(uint64_t), &v, sizeof(uint64_t)), EOK);
+    }
+    std::vector<FieldFormat> fields;
+    FieldFormat format = {};
+    format.offset = 0;
+    format.size = sizeof(expect);
+    format.filedType = FTRACE_NS::FIELD_TYPE_INT64;
+    fields.push_back(format);
+
+    auto values = FtraceFieldParser::ParseVectorIntField<uint64_t>(fields, 0, data.data(), data.size());
+    ASSERT_EQ(values.size(), 3u);
+    EXPECT_EQ(values[0], 1u);
+    EXPECT_EQ(values[1], 2u);
+    EXPECT_EQ(values[2], 3u);
+}
 } // namespace

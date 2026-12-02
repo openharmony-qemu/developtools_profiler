@@ -381,6 +381,12 @@ template <typename T> void CpuDataPlugin::SetCpuFrequency(T& cpuCoreUsageInfo, i
     if (maxFrequencyVec_.empty() || minFrequencyVec_.empty()) {
         maxFreqIndex_ = GetMaxCpuFrequencyIndex();
     }
+    if (coreNum < 0 || coreNum >= static_cast<int32_t>(maxFrequencyVec_.size()) ||
+        coreNum >= static_cast<int32_t>(minFrequencyVec_.size())) {
+        PROFILER_LOG_WARN(LOG_CORE, "SetCpuFrequency coreNum %d out of range (max=%zu, min=%zu)",
+                          coreNum, maxFrequencyVec_.size(), minFrequencyVec_.size());
+        return;
+    }
     std::string fileName = freqPath_ + "/cpu" + std::to_string(coreNum) + FREQUENCY_CUR_PATH;
     int32_t curFrequency = GetCpuFrequency(fileName);
     int32_t maxFrequency = maxFrequencyVec_[coreNum];
@@ -443,16 +449,15 @@ bool CpuDataPlugin::SetSystemCpuUsage(T& cpuUsageInfo, CpuLoadData& cpuLoadData,
     if (strncmp(path_.c_str(), "/proc/", strlen("/proc/")) != 0) {
         isTest = true;  // UT needs report load data for the first time
     }
-    if ((protoConfig_.report_process_info() && prevCpuTimeData_.systemBootTime != 0) || isTest) {
+    int64_t bootTimeDiff = cpuTimeData.systemBootTime - prevCpuTimeData_.systemBootTime;
+    if ((protoConfig_.report_process_info() && bootTimeDiff > 0) || (isTest && bootTimeDiff != 0)) {
         cpuLoadData.userLoad = static_cast<double>(cpuTimeData.userModeUsageTime - prevCpuTimeData_.userModeUsageTime) /
-                               static_cast<double>(cpuTimeData.systemBootTime - prevCpuTimeData_.systemBootTime) *
-                               PERCENT;
+                               static_cast<double>(bootTimeDiff) * PERCENT;
         cpuLoadData.sysLoad =
             static_cast<double>(cpuTimeData.systemModeUsageTime - prevCpuTimeData_.systemModeUsageTime) /
-            static_cast<double>(cpuTimeData.systemBootTime - prevCpuTimeData_.systemBootTime) * PERCENT;
+            static_cast<double>(bootTimeDiff) * PERCENT;
         cpuLoadData.totalLoad = static_cast<double>(cpuTimeData.systemUsageTime - prevCpuTimeData_.systemUsageTime) /
-                                static_cast<double>(cpuTimeData.systemBootTime - prevCpuTimeData_.systemBootTime) *
-                                PERCENT;
+                                static_cast<double>(bootTimeDiff) * PERCENT;
     }
     prevCpuTimeData_ = cpuTimeData;
     if (pid_ < 0 && protoConfig_.report_process_info()) {

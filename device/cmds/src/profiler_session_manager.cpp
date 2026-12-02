@@ -25,6 +25,7 @@
 #include <ifaddrs.h>
 #include <netinet/in.h>
 #include <unistd.h>
+#include <cstdint>
 #include <cstring>
 
 using google::protobuf::TextFormat;
@@ -40,38 +41,56 @@ constexpr uint32_t INT_MAX_LEN = 10;
 constexpr int ADDR_BUFFER_SIZE = 128;
 constexpr int DEFAULT_LONG_RUNNING_PROCESS_MS = 3600 * 1000;
 static uint32_t g_sampleDuration = 0;
+
+void SetSampleDurationByKeepSecond(const std::string& keepSecond, ProfilerSessionConfig* sessionConfig)
+{
+    if (!keepSecond.empty() && keepSecond.size() < INT_MAX_LEN) {
+        int ks = COMMON::IsNumeric(keepSecond) ? std::stoi(keepSecond) : 0;
+        if (ks > 0) {
+            // sample_duration is uint32 (ms): fall back to the default when the product overflows
+            constexpr uint64_t maxDurationMs = UINT32_MAX;
+            uint64_t durationMs = static_cast<uint64_t>(ks) * static_cast<uint64_t>(MS_PER_S);
+            if (durationMs <= maxDurationMs) {
+                sessionConfig->set_sample_duration(static_cast<uint32_t>(durationMs));
+            } else {
+                printf("keepSecond %d exceeds the maximum sample duration, use default\n", ks);
+                sessionConfig->set_sample_duration(DEFAULT_SESSION_TIME_S * MS_PER_S);
+            }
+        }
+    } else if (sessionConfig->sample_duration() <= 0) {
+        sessionConfig->set_sample_duration(DEFAULT_SESSION_TIME_S * MS_PER_S);
+    }
+}
 const std::string HIPROFILER_PLUGINS_NAME("hiprofiler_plugins");
 }
 
 std::string GetLoopbackAddress()
 {
     char addressBuffer[ADDR_BUFFER_SIZE] = "";
-    struct ifaddrs* ifAddrStruct = nullptr;
+    struct ifaddrs* ifAddrHead = nullptr;
     void* tmpAddrPtr = nullptr;
 
-    if (getifaddrs(&ifAddrStruct) == -1) {
+    if (getifaddrs(&ifAddrHead) == -1) {
         printf("error: %s\n", COMMON::GetErrorMsg().c_str());
         return "";
     }
-    while (ifAddrStruct != nullptr) {
-        if (ifAddrStruct->ifa_addr == nullptr) {
-            ifAddrStruct = ifAddrStruct->ifa_next;
+    for (struct ifaddrs* ifa = ifAddrHead; ifa != nullptr; ifa = ifa->ifa_next) {
+        if (ifa->ifa_addr == nullptr) {
             continue;
         }
-        if (ifAddrStruct->ifa_addr->sa_family == AF_INET) {
-            tmpAddrPtr = &((reinterpret_cast<struct sockaddr_in*>(ifAddrStruct->ifa_addr))->sin_addr);
+        if (ifa->ifa_addr->sa_family == AF_INET) {
+            tmpAddrPtr = &((reinterpret_cast<struct sockaddr_in*>(ifa->ifa_addr))->sin_addr);
             inet_ntop(AF_INET, tmpAddrPtr, addressBuffer, INET_ADDRSTRLEN);
             if (strcmp(addressBuffer, "127.0.0.1") == 0) {
                 break;
             }
-        } else if (ifAddrStruct->ifa_addr->sa_family == AF_INET6) {
-            tmpAddrPtr = &((reinterpret_cast<struct sockaddr_in*>(ifAddrStruct->ifa_addr))->sin_addr);
+        } else if (ifa->ifa_addr->sa_family == AF_INET6) {
+            tmpAddrPtr = &((reinterpret_cast<struct sockaddr_in6*>(ifa->ifa_addr))->sin6_addr);
             inet_ntop(AF_INET6, tmpAddrPtr, addressBuffer, INET6_ADDRSTRLEN);
         }
-        ifAddrStruct = ifAddrStruct->ifa_next;
     }
 
-    freeifaddrs(ifAddrStruct);
+    freeifaddrs(ifAddrHead);
     return addressBuffer;
 }
 
@@ -127,14 +146,7 @@ std::unique_ptr<CreateSessionRequest> ProfilerSessionManager::MakeCreateRequest(
     }
 
     request->set_request_id(1);
-    if (!keepSecond.empty() && keepSecond.size() < INT_MAX_LEN) {
-        int ks = COMMON::IsNumeric(keepSecond) ? std::stoi(keepSecond) : 0;
-        if (ks > 0) {
-            sessionConfig->set_sample_duration(ks * MS_PER_S);
-        }
-    } else if (sessionConfig->sample_duration() <= 0) {
-        sessionConfig->set_sample_duration(DEFAULT_SESSION_TIME_S * MS_PER_S);
-    }
+    SetSampleDurationByKeepSecond(keepSecond, sessionConfig);
 
     // Use FilePathHandler to handle output file path
     auto handler = FilePathHandlerFactory::CreateHandler(ParsePluginConfig::GetInstance().CheckHookPluginComposited());
@@ -152,7 +164,9 @@ std::unique_ptr<CreateSessionRequest> ProfilerSessionManager::MakeCreateRequest(
         }
         if (pluginConfig->name() == "hiperf-plugin") {
             uint32_t perfTime = ParsePluginConfig::GetInstance().GetHiperfPluginDuration();
-            if (perfTime > 0 && perfTime * MS_PER_S > sessionConfig->sample_duration()) {
+            if (perfTime > 0 &&
+                static_cast<uint64_t>(perfTime) * static_cast<uint64_t>(MS_PER_S) >
+                static_cast<uint64_t>(sessionConfig->sample_duration())) {
                 printf("hiperf-plugin duration must be less than sample duration\n");
                 return nullptr;
             }
@@ -301,6 +315,7 @@ bool ProfilerSessionManager::Capture(const std::string& config, const std::strin
         if (keepSessionThread_->joinable()) {
             keepSessionThread_->join();
         }
+        DestroySession(profilerStub, sessionId);
         return false;
     }
     printf("tracing %u ms....\n", g_sampleDuration);

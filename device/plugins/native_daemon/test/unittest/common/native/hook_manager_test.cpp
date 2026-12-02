@@ -17,6 +17,7 @@
 #include <csignal>
 #include <fcntl.h>
 #include <fstream>
+#include <sys/stat.h>
 #include <unistd.h>
 #include "command_poller.h"
 #include "hook_manager.h"
@@ -718,7 +719,7 @@ HWTEST_F(HookManagerTest, DumpGwpAsanInfoNullPointer, TestSize.Level0)
 {
     HookManager hookManager;
     hookManager.gwpAsanMaxStackDepth_ = STACK_DEPTH;
-    hookManager.DumpGwpAsanInfo(nullptr);
+    hookManager.DumpGwpAsanInfo(nullptr, 0);
     EXPECT_EQ(hookManager.gwpAsanMaxStackDepth_, STACK_DEPTH);
 }
 
@@ -735,7 +736,7 @@ HWTEST_F(HookManagerTest, DumpGwpAsanInfoInvalidSampledRate, TestSize.Level0)
     std::vector<uint8_t> data;
     BuildGwpAsanTestData(data, 1, 0);
     
-    hookManager.DumpGwpAsanInfo(data.data());
+    hookManager.DumpGwpAsanInfo(data.data(), data.size());
     EXPECT_EQ(hookManager.gwpAsanMaxStackDepth_, STACK_DEPTH);
 }
 
@@ -757,7 +758,7 @@ HWTEST_F(HookManagerTest, DumpGwpAsanInfoNormalCase, TestSize.Level0)
     int fd = open(testFile.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd > 0) {
         hookManager.SetGwpFd(fd);
-        hookManager.DumpGwpAsanInfo(data.data());
+        hookManager.DumpGwpAsanInfo(data.data(), data.size());
         close(fd);
         
         std::ifstream infile(testFile);
@@ -792,21 +793,94 @@ HWTEST_F(HookManagerTest, DumpGwpAsanInfoMultipleSamples, TestSize.Level0)
     int fd = open(testFile.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd > 0) {
         hookManager.SetGwpFd(fd);
-        hookManager.DumpGwpAsanInfo(data.data());
+        hookManager.DumpGwpAsanInfo(data.data(), data.size());
         close(fd);
-        
+
         std::ifstream infile(testFile);
         std::string content((std::istreambuf_iterator<char>(infile)), std::istreambuf_iterator<char>());
         infile.close();
-        
+
         EXPECT_TRUE(VerifyOutputContains(content, {
             "GWP_ASAN_CONFIG", "SLOT:10", "SAMPLE:100",
             "address:0x1000", "address:0x2000", "address:0x3000",
             "size:256 bytes", "size:512 bytes", "size:768 bytes"
         }));
-        
+
         unlink(testFile.c_str());
     }
+}
+
+/*
+ * @tc.name: DumpGwpAsanInfoOversizeCount
+ * @tc.desc: test DumpGwpAsanInfo with a corrupted allocation count that exceeds the
+ *           received buffer; it must be rejected instead of reading out of bounds.
+ * @tc.type: FUNC
+ */
+HWTEST_F(HookManagerTest, DumpGwpAsanInfoOversizeCount, TestSize.Level0)
+{
+    HookManager hookManager;
+    hookManager.gwpAsanMaxStackDepth_ = STACK_DEPTH;
+    hookManager.hookConfig_.set_pid(getpid());
+
+    std::vector<uint8_t> data;
+    BuildGwpAsanTestData(data, 1, 100);
+    // tamper the untrusted count to a huge value
+    size_t* sizePtr = reinterpret_cast<size_t*>(data.data());
+    *sizePtr = 0x100000;
+
+    std::string testFile = "/data/local/tmp/test_gwp_asan_oversize.txt";
+    int fd = open(testFile.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    ASSERT_GT(fd, 0);
+    hookManager.SetGwpFd(fd);
+    hookManager.DumpGwpAsanInfo(data.data(), data.size());
+    close(fd);
+
+    std::ifstream infile(testFile);
+    std::string content((std::istreambuf_iterator<char>(infile)), std::istreambuf_iterator<char>());
+    infile.close();
+    // rejected: nothing must be written
+    EXPECT_TRUE(content.empty());
+    unlink(testFile.c_str());
+}
+
+/*
+ * @tc.name: DumpGwpAsanInfoTruncatedBuffer
+ * @tc.desc: test DumpGwpAsanInfo with a buffer shorter than the GWP header.
+ * @tc.type: FUNC
+ */
+HWTEST_F(HookManagerTest, DumpGwpAsanInfoTruncatedBuffer, TestSize.Level0)
+{
+    HookManager hookManager;
+    hookManager.gwpAsanMaxStackDepth_ = STACK_DEPTH;
+
+    std::vector<uint8_t> data(sizeof(size_t) + 4, 0); // shorter than sizeof(size_t)+sizeof(GwpHeader)
+    hookManager.DumpGwpAsanInfo(data.data(), data.size());
+    EXPECT_EQ(hookManager.gwpAsanMaxStackDepth_, STACK_DEPTH);
+}
+
+/*
+ * @tc.name: DumpNmdInfoInvalidProcessNameFallsBackToPid
+ * @tc.desc: process_name with path traversal must be rejected and fall back to pid.
+ * @tc.type: FUNC
+ */
+HWTEST_F(HookManagerTest, DumpNmdInfoInvalidProcessNameFallsBackToPid, TestSize.Level0)
+{
+    HookManager hookManager;
+    hookManager.hookConfig_.set_pid(getpid());
+    hookManager.hookConfig_.set_process_name("../../evil");
+    hookManager.DumpNmdInfo("nmd-content");
+
+    // the dump must land in the pid-based file inside /data/local/tmp, never in a
+    // traversal path
+    std::string expected = "/data/local/tmp/nmd_" + std::to_string(getpid()) + ".txt";
+    std::ifstream infile(expected);
+    std::string content((std::istreambuf_iterator<char>(infile)), std::istreambuf_iterator<char>());
+    infile.close();
+    EXPECT_EQ(content, "nmd-content");
+    unlink(expected.c_str());
+
+    struct stat st = {};
+    EXPECT_NE(stat("/data/local/tmp/nmd_../../evil.txt", &st), 0);
 }
 
 /*

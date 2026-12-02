@@ -15,6 +15,8 @@
 
 #include "ffrt_profiler_handle.h"
 
+#include <cstring>
+
 namespace {
 constexpr uint8_t FLUSH_INTERVAL = 10;
 }
@@ -74,6 +76,13 @@ void FfrtProfilerHandle::SerializeDataImpl(T& protoData, const int8_t data[], ui
     }
     ReportCommonData(protoData, baseData);
     if (baseData->type == TRACE_DATA) {
+        // security: FfrtTraceEvent extends FfrtResultBase with extra fields; make sure the
+        // received shared memory buffer is large enough before reading them.
+        if (size < sizeof(FfrtTraceEvent)) {
+            PROFILER_LOG_ERROR(LOG_CORE, "%s trace data size=%u is less than %zu",
+                __FUNCTION__, size, sizeof(FfrtTraceEvent));
+            return;
+        }
         SerializeTraceData(protoData, data, size);
     } else {
         SerializeRawData(protoData, data, size);
@@ -83,7 +92,7 @@ void FfrtProfilerHandle::SerializeDataImpl(T& protoData, const int8_t data[], ui
 template <typename T>
 void FfrtProfilerHandle::ReportCommonData(T& protoData, FfrtResultBase* base)
 {
-    if (base == nullptr || strlen(base->threadName) == 0) {
+    if (base == nullptr || strnlen(base->threadName, MAX_COMM_LEN) == 0) {
         return;
     }
     FlushData(protoData);
@@ -95,7 +104,8 @@ void FfrtProfilerHandle::ReportCommonData(T& protoData, FfrtResultBase* base)
         reportProcessName_ = false;
     }
 
-    baseDataProto->set_thread_name(base->threadName, strlen(base->threadName));
+    // security: threadName is written by the profiled process and may not be null-terminated.
+    baseDataProto->set_thread_name(base->threadName, strnlen(base->threadName, MAX_COMM_LEN));
     FlushData(protoData);
 }
 
@@ -124,7 +134,10 @@ void FfrtProfilerHandle::SerializeTraceData(T& protoData, const int8_t data[], u
 
     size_t traceDataSize = sizeof(FfrtTraceEvent);
     if (size > traceDataSize) {
-        trace->set_label(data + traceDataSize, strlen(reinterpret_cast<const char*>(data + traceDataSize)));
+        // security: the label is written by the profiled process and is not guaranteed to be
+        // null-terminated; bound the scan by the received payload length.
+        const char* label = reinterpret_cast<const char*>(data + traceDataSize);
+        trace->set_label(label, strnlen(label, size - traceDataSize));
     }
 }
 
@@ -155,21 +168,27 @@ void FfrtProfilerHandle::FlushCheck(T& protoData)
 void FfrtProfilerHandle::FlushData(::FfrtProfilerResult& data)
 {
     size_t length = data.ByteSizeLong();
-    if (length < bufferSize_) {
-        data.SerializeToArray(buffer_.get(), length);
-        if (buffer_.get() == nullptr) {
-            PROFILER_LOG_ERROR(LOG_CORE, "Flush src is nullptr");
-            return;
-        }
-
-        if (writer_ == nullptr) {
-            PROFILER_LOG_ERROR(LOG_CORE, "Flush writer_ is nullptr");
-            return;
-        }
-        writer_->Write(buffer_.get(), length);
-        writer_->Flush();
-        std::get<::FfrtProfilerResult>(protoData_).clear_ffrt_event();
+    if (length == 0 || length >= bufferSize_) {
+        return;
     }
+    // security: check the buffer BEFORE writing into it; buffer_ is only allocated when
+    // protobuf serialization mode is enabled.
+    if (buffer_.get() == nullptr) {
+        PROFILER_LOG_ERROR(LOG_CORE, "Flush buffer_ is nullptr");
+        return;
+    }
+    if (!data.SerializeToArray(buffer_.get(), length)) {
+        PROFILER_LOG_ERROR(LOG_CORE, "Flush SerializeToArray failed");
+        return;
+    }
+
+    if (writer_ == nullptr) {
+        PROFILER_LOG_ERROR(LOG_CORE, "Flush writer_ is nullptr");
+        return;
+    }
+    writer_->Write(buffer_.get(), length);
+    writer_->Flush();
+    std::get<::FfrtProfilerResult>(protoData_).clear_ffrt_event();
 }
 
 void FfrtProfilerHandle::FlushData(ProtoEncoder::FfrtProfilerResult& data)

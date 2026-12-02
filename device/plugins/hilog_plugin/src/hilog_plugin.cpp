@@ -49,11 +49,10 @@ HilogPlugin::HilogPlugin() : fp_(nullptr, nullptr) {}
 HilogPlugin::~HilogPlugin()
 {
     PROFILER_LOG_INFO(LOG_CORE, "%s: ready!", __func__);
-    if (running_.load()) {
-        running_.store(false);
-        if (workThread_.joinable()) {
-            workThread_.join();
-        }
+    running_.store(false);
+    COMMON::CustomPUnblock(pipeFds_); // 与 Stop() 一致，解除 fgets 阻塞
+    if (workThread_.joinable()) {
+        workThread_.join();
     }
     std::unique_lock<std::mutex> locker(mutex_);
     if (protoConfig_.need_record()) {
@@ -92,8 +91,10 @@ int HilogPlugin::Start(const uint8_t* configData, uint32_t configSize)
         COMMON::CustomPclose(fp, pipeFds, childPid);
     }
     InitHilogCmd();
+    FILE* fp = COMMON::CustomPopen(fullCmd_, "r", pipeFds_, childPid_, true);
+    CHECK_NOTNULL(fp, -1, "%s:CustomPopen fullCmd failed!", __func__);
     fp_ = std::unique_ptr<FILE, std::function<int (FILE*)>>(
-        COMMON::CustomPopen(fullCmd_, "r", pipeFds_, childPid_, true), [this](FILE* fp) -> int {
+        fp, [this](FILE* fp) -> int {
             return COMMON::CustomPclose(fp, pipeFds_, childPid_, true);
         });
 

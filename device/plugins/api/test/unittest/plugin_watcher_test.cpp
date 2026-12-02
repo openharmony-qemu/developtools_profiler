@@ -16,6 +16,8 @@
 #include <fcntl.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <chrono>
+#include <thread>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <vector>
@@ -47,7 +49,10 @@ protected:
 
     void SetUp() override
     {
-        std::string cmd = "mkdir -p " + DEFAULT_TEST_PATH_1;
+        // wipe all test directories first to ensure no residue from previous runs or test cases
+        std::string cmd = "rm -rf " + DEFAULT_TEST_PATH_1 + " " + DEFAULT_TEST_PATH_2 + " " + DEFAULT_TEST_PATH_3;
+        system(cmd.c_str());
+        cmd = "mkdir -p " + DEFAULT_TEST_PATH_1;
         system(cmd.c_str());
         cmd = "mkdir -p " + DEFAULT_TEST_PATH_2;
         system(cmd.c_str());
@@ -239,5 +244,90 @@ HWTEST_F(PluginWatchTest, ExceptionTest, TestSize.Level1)
     MockPluginWatcher watcher(pluginManage);
     EXPECT_FALSE(watcher.ScanPlugins(NO_EXIST_TEST_PATH));
     EXPECT_FALSE(watcher.WatchPlugins(NO_EXIST_TEST_PATH));
+}
+
+/**
+ * @tc.name: DestructorJoinableGuard
+ * @tc.desc: destructor must guard join with joinable() so an object whose monitor
+ *           thread never started (inotify_init1 failed) does not terminate on join.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PluginWatchTest, DestructorJoinableGuard, TestSize.Level1)
+{
+    {
+        auto pluginManage = std::make_shared<PluginManager>();
+        MockPluginWatcher watcher(pluginManage);
+    } // normal-fd path: construct + destruct must complete without crash/hang
+    SUCCEED();
+}
+
+/**
+ * @tc.name: MonitorEventConcurrentWithWatchPlugins
+ * @tc.desc: inotify event handling (MonitorIsSet) concurrent with WatchPlugins
+ *           registration; adopt_lock misuse must not corrupt the mutex.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PluginWatchTest, MonitorEventConcurrentWithWatchPlugins, TestSize.Level1)
+{
+    auto pluginManage = std::make_shared<PluginManager>();
+    MockPluginWatcher watcher(pluginManage);
+    // bind the mock callbacks to the stubs (required for CheckFileList to work)
+    EXPECT_CALL(watcher, OnPluginAdded(testing::_)).WillRepeatedly(
+        testing::Invoke(this, &PluginWatchTest::OnPluginAddedStub));
+    EXPECT_CALL(watcher, OnPluginRemoved(testing::_)).WillRepeatedly(
+        testing::Invoke(this, &PluginWatchTest::OnPluginRemovedStub));
+    EXPECT_TRUE(watcher.WatchPlugins(DEFAULT_TEST_PATH_1));
+    CreateFile(DEFAULT_TEST_PATH_1);
+    usleep(TEMP_DELAY);
+    // register a new directory while the monitor thread handles inotify events
+    std::thread reg([&watcher]() { (void)watcher.WatchPlugins(DEFAULT_TEST_PATH_2); });
+    AddFile(DEFAULT_TEST_PATH_1); // trigger events processed by MonitorIsSet
+    usleep(TEMP_DELAY);
+    reg.join();
+    EXPECT_EQ(CheckFileList(DEFAULT_TEST_PATH_1), true);
+    // clean up: leftover .so files from this test would pollute the next test run
+    // (ScanPlugins in SingleWatchDirTest would find them and produce duplicate entries)
+    usleep(TEMP_DELAY);
+    DeleteFile(DEFAULT_TEST_PATH_1);
+    usleep(TEMP_DELAY);
+}
+
+/**
+ * @tc.name: DestructorOrderJoinBeforeClose
+ * @tc.desc: destructor must join the monitor thread before closing inotifyFd_;
+ *           destruction with an active watch completes within bounded time.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PluginWatchTest, DestructorOrderJoinBeforeClose, TestSize.Level1)
+{
+    auto pluginManage = std::make_shared<PluginManager>();
+    {
+        MockPluginWatcher watcher(pluginManage);
+        EXPECT_TRUE(watcher.WatchPlugins(DEFAULT_TEST_PATH_1));
+        CreateFile(DEFAULT_TEST_PATH_1);
+        usleep(TEMP_DELAY); // let the monitor thread enter select
+    } // destruct: store(false) + join first, then rm_watch/close — must complete
+    // clean up: leftover .so files would pollute the next test run
+    DeleteFile(DEFAULT_TEST_PATH_1);
+    SUCCEED();
+}
+
+/**
+ * @tc.name: MonitorStopsPromptlyOnDestruct
+ * @tc.desc: the monitor thread must observe runMonitor_ = false and exit within
+ *           seconds (acquire/release pairing), so destructor join never blocks.
+ * @tc.type: FUNC
+ */
+HWTEST_F(PluginWatchTest, MonitorStopsPromptlyOnDestruct, TestSize.Level1)
+{
+    auto start = std::chrono::steady_clock::now();
+    {
+        auto pluginManage = std::make_shared<PluginManager>();
+        MockPluginWatcher watcher(pluginManage);
+        EXPECT_TRUE(watcher.WatchPlugins(DEFAULT_TEST_PATH_1));
+        usleep(TEMP_DELAY); // ensure the monitor thread is running
+    }
+    auto cost = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start);
+    EXPECT_LT(cost.count(), 5); // join must complete in seconds, not hang
 }
 } // namespace

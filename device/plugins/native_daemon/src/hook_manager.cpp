@@ -1597,6 +1597,12 @@ void HookManager::DumpNmdInfo(const char* nmdResult)
 {
     std::string fileName = hookConfig_.process_name().empty() ? std::to_string(hookConfig_.pid()) :
                                                                 hookConfig_.process_name();
+    // security: process_name is controlled by IPC; reject path separators and traversal
+    // sequences so the dump path cannot escape /data/local/tmp/.
+    if (fileName.find('/') != std::string::npos || fileName.find("..") != std::string::npos) {
+        PROFILER_LOG_WARN(LOG_CORE, "invalid process_name for nmd dump file, fallback to pid");
+        fileName = std::to_string(hookConfig_.pid());
+    }
     const std::string filePath = "/data/local/tmp/nmd_" + fileName + ".txt";
     std::ofstream outFile(filePath);
     if (!outFile.is_open()) {
@@ -1810,15 +1816,21 @@ void HookManager::FormatGwpAsanOutput(std::stringstream& ss, const struct GwpHea
     }
 }
 
-void HookManager::DumpGwpAsanInfo(uint8_t* data)
+void HookManager::DumpGwpAsanInfo(uint8_t* data, size_t dataLen)
 {
     if (data == nullptr) {
+        return;
+    }
+    constexpr size_t gwpHeaderLen = sizeof(size_t) + sizeof(struct GwpHeader);
+    if (dataLen < gwpHeaderLen) {
+        PROFILER_LOG_ERROR(LOG_CORE, "Invalid GWP-ASan info: data length %zu is less than %zu",
+                           dataLen, gwpHeaderLen);
         return;
     }
     size_t *sizePtr = reinterpret_cast<size_t*>(data);
     struct GwpHeader *header = reinterpret_cast<struct GwpHeader*>(data + sizeof(size_t));
     if (header->sampled_rate == 0) {
-        PROFILER_LOG_INFO(LOG_CORE, "Invalid GWP-ASAN info: sampled_rate is 0");
+        PROFILER_LOG_INFO(LOG_CORE, "Invalid GWP-ASan info: sampled_rate is 0");
         return;
     }
 
@@ -1827,7 +1839,15 @@ void HookManager::DumpGwpAsanInfo(uint8_t* data)
         return;
     }
     size_t allocDataSize = sizeof(GwpAllocationData) + (gwpAsanMaxStackDepth_ - 1) * sizeof(uintptr_t);
-    uint8_t* allocDataPtr = data + sizeof(size_t) + sizeof(struct GwpHeader);
+    // security: the allocation count comes from untrusted shared memory written by the hooked
+    // process; make sure the whole allocation array stays inside the received buffer.
+    size_t maxCount = (dataLen - gwpHeaderLen) / allocDataSize;
+    if (*sizePtr > maxCount) {
+        PROFILER_LOG_ERROR(LOG_CORE, "Invalid GWP-ASan info: count %zu exceeds max %zu (dataLen %zu)",
+                           *sizePtr, maxCount, dataLen);
+        return;
+    }
+    uint8_t* allocDataPtr = data + gwpHeaderLen;
 
     std::unordered_map<uintptr_t, DfxFrame> frameMap;
     CollectGwpAsanFrames(frameMap, allocDataPtr, *sizePtr, allocDataSize);
@@ -1869,7 +1889,11 @@ bool HookManager::TakeDataHandler(const std::shared_ptr<HookManagerCtx>& hookCtx
         }
     }
     if (type == GWP_ASAN_MSG) {
-        DumpGwpAsanInfo(rawStack->data);
+        size_t gwpDataLen = 0;
+        if (rawStack->baseStackData.size() > sizeof(BaseStackRawData)) {
+            gwpDataLen = rawStack->baseStackData.size() - sizeof(BaseStackRawData);
+        }
+        DumpGwpAsanInfo(rawStack->data, gwpDataLen);
         return true;
     }
 

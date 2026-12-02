@@ -122,7 +122,7 @@ int BytracePluginSessionStart(const uint8_t* configData, const uint32_t configSi
     std::lock_guard<std::mutex> guard(g_taskMutex);
     BytracePluginConfig config;
     int res = config.ParseFromArray(configData, configSize);
-    CHECK_TRUE(res, 0, "BytracePluginSessionStart, parse config FAILED! configSize: %u", configSize);
+    CHECK_TRUE(res, -1, "BytracePluginSessionStart, parse config FAILED! configSize: %u", configSize);
     g_bytraceInfo = std::make_unique<BytraceInfo>();
     ParseConfig(config);
     res = BeginTrace();
@@ -133,6 +133,10 @@ int BytracePluginSessionStart(const uint8_t* configData, const uint32_t configSi
 int BytracePluginSessionStop()
 {
     std::lock_guard<std::mutex> guard(g_taskMutex);
+    if (g_bytraceInfo == nullptr) {
+        PROFILER_LOG_INFO(LOG_CORE, "BytracePluginSessionStop: g_bytraceInfo is null, nothing to stop.");
+        return 0;
+    }
     // real-time type need finish trace.
     if (g_bytraceInfo->time == 0) {
         int res = StopTrace();

@@ -18,6 +18,7 @@
 
 #include <logging.h>
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -40,7 +41,7 @@ private:
     std::map<int, std::string> wdToDir_;
     std::thread monitorThread_;
     std::mutex mtx_;
-    bool runMonitor_;
+    std::atomic<bool> runMonitor_ {true};
     virtual void OnPluginAdded(const std::string& pluginPath);
     virtual void OnPluginRemoved(const std::string& pluginPath);
     void Monitor();
